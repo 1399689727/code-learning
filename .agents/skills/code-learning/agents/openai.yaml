@@ -1,0 +1,3 @@
+interface:
+  display_name: "Code Learning"
+  short_description: "整理源码学习材料并将新主题登记到 SQLite"

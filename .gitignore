@@ -5,7 +5,7 @@
 /code-learning/
 /dist/
 /coverage.out
-.codegraph
-.idea
+.codegraph/
+.idea/
 /config/qwen.local.json
 

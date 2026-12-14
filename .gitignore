@@ -3,8 +3,9 @@
 /code-learning.db-shm
 /code-learning.db-wal
 /code-learning/
-/Documents/
 /dist/
 /coverage.out
+.codegraph
+.idea
 /config/qwen.local.json
 

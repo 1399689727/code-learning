@@ -1,0 +1,13 @@
+{
+  "base_url": "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+  "mode": "deep",
+  "deep_model": "qwen4-max",
+  "quick_model": "qwen3.8-flash",
+  "temperature": 0.7,
+  "active_key": "international",
+  "api_keys": {
+    "international": "",
+    "china": ""
+  },
+  "timeout_seconds": 300
+}

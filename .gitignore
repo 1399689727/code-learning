@@ -4,4 +4,5 @@
 /code-learning.db-wal
 /dist/
 /coverage.out
+/config/qwen.local.json
 

@@ -1,13 +1,13 @@
-// Package sqlite 将 SQLite 数据库操作接入应用存储端口。
+// Package sqlite 使用 SQLite 实现应用需要的存储操作。
 package sqlite
 
 import "code-learning/internal/app/ports"
 
-// Factory 按应用请求打开只读预检或可写数据库连接。
+// Factory 为清理流程打开只读检查或可写数据库连接。
 type Factory struct{}
 
-// OpenReadOnly 打开只读 SQLite 连接并以项目清理端口返回。
+// OpenReadOnly 打开只读 SQLite 连接，供清理前检查项目。
 func (Factory) OpenReadOnly(path string) (ports.ProjectCleaner, error) { return OpenReadOnly(path) }
 
-// Open 打开可写 SQLite 连接并以项目清理端口返回。
+// Open 打开可写 SQLite 连接，供清理流程删除项目记录。
 func (Factory) Open(path string) (ports.ProjectCleaner, error) { return Open(path) }

@@ -3,17 +3,18 @@ package app
 
 import (
 	"fmt"
-	"go.uber.org/zap"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"go.uber.org/zap"
+
 	"code-learning/internal/app/ports"
 	"code-learning/internal/model"
 )
 
-// MaterialGroup 标识一次材料读取所选择的文件类别。
+// MaterialGroup 标识一次材料读取所选择的是材料类别，比如学习指南或示例代码。
 type MaterialGroup string
 
 const (

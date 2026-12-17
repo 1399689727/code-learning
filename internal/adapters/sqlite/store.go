@@ -1,7 +1,7 @@
-// Package sqlite 提供学习项目与主题数据的 SQLite 持久化实现。
+// Package sqlite 使用 SQLite 保存项目、主题和学习材料。
 //
-// topics 通过唯一项目外键关联 projects；主题字段中的路径集合以 JSON 文本存储。
-// Store 管理连接、建表、查询和状态更新，所有 SQL 写操作均通过参数绑定传入数据值。
+// 每个主题只属于一个项目；主题中的路径列表以 JSON 文本保存。
+// Store 负责打开数据库、创建表、查询数据和更新状态。SQL 写入使用绑定参数传值。
 package sqlite
 
 import (
@@ -16,28 +16,27 @@ import (
 	"strings"
 
 	"code-learning/internal/model"
+
 	_ "modernc.org/sqlite"
 )
 
-// Store 封装单个 Code Learning SQLite 数据库连接。
+// Store 管理一个 Code Learning SQLite 数据库连接。
 //
-// 实例由 Open 创建且不应在 Close 后继续使用。连接数限制为 1，以支持当前 SQLite
-// 驱动上的事务与查询顺序；调用方必须负责关闭资源。
+// 使用 Open 创建 Store，并在使用结束后调用 Close。连接数限制为 1，以保证当前驱动上的事务和查询顺序可靠。
 type Store struct {
 	db *sql.DB
 }
 
-// sqlQueryer 提供主题查询与项目关联读取所需的只读查询能力。
-// *sql.DB 与 *sql.Tx 都满足该接口，使主题查询与项目关联读取共用同一查询接口。
+// sqlQueryer 提供查询主题和所属项目所需的只读能力。
+// 数据库连接和事务都能满足此接口，因此查询逻辑可以共用。
 type sqlQueryer interface {
-	// Query 执行带参数的查询，并将结果交给调用方扫描和关闭。
+	// Query 执行查询；调用方负责读取并关闭返回的结果。
 	Query(query string, args ...any) (*sql.Rows, error)
 }
 
-// Open 创建数据库目录、打开 SQLite 文件并确保所需表结构存在。
-//
-// path 是数据库文件路径；如果其父目录不存在会以 0755 创建。函数启用外键并限制
-// 单连接，建表失败时关闭已打开的连接并返回错误；成功返回的 Store 必须由调用方 Close。
+// Open 创建数据库目录和表结构，然后打开 SQLite 文件。
+// 如果父目录不存在，会以 0755 权限创建。函数启用外键并限制为单连接；建表失败时关闭连接并返回错误。
+// 成功后调用方负责关闭 Store。
 func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("创建数据库目录失败: %w", err)
@@ -47,6 +46,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("打开 SQLite 数据库失败: %w", err)
 	}
 	db.SetMaxOpenConns(1)
+	// sqlite：开启外键约束检查
 	if _, err := db.Exec(`PRAGMA foreign_keys = ON`); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("启用 SQLite 外键约束失败: %w", err)
@@ -59,10 +59,9 @@ func Open(path string) (*Store, error) {
 	return store, nil
 }
 
-// OpenReadOnly 打开已有 SQLite 文件但不创建目录、文件或 schema。
+// OpenReadOnly 只读打开已有 SQLite 文件，不创建目录、文件或表结构。
 //
-// 用于清理等需要在确认记录存在前保证数据库不发生写入的路径预检；返回的 Store 仅应执行
-// 查询，底层连接关闭失败时由调用方处理。
+// 用于删除项目等操作前检查数据库记录。返回的 Store 只能查询；调用方负责处理关闭错误。
 func OpenReadOnly(path string) (*Store, error) {
 	absolutePath, err := filepath.Abs(path)
 	if err != nil {
@@ -78,30 +77,31 @@ func OpenReadOnly(path string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-// Close 释放 Store 持有的数据库连接资源。
-//
-// 调用后不得继续对 Store 执行查询或写入；底层关闭失败时原样返回错误。
+// Close 关闭数据库连接。调用后不能继续使用 Store；关闭失败时返回错误。
 func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-// createSchema 创建缺少的项目、主题、材料快照表和查询索引。
-//
-// 使用 IF NOT EXISTS，因此重复打开现有数据库不会清空数据或重建表。每个主题只通过
-// project_id 关联一个项目；旧版 origin_project_id 会在打开数据库时迁移。建表或迁移失败时返回错误。
+// createSchema 创建缺少的数据表和索引，并迁移旧版字段名。
+// 已存在的数据会保留；每个主题通过 project_id 关联所属项目。创建或迁移失败时返回错误。
 func (s *Store) createSchema() error {
 	const schema = `
 CREATE TABLE IF NOT EXISTS projects (
 	project_id INTEGER PRIMARY KEY AUTOINCREMENT,
-	language TEXT NOT NULL,
-	name TEXT NOT NULL UNIQUE,
-	path TEXT NOT NULL
+	language VARCHAR(20) NOT NULL,
+	name VARCHAR(50) NOT NULL UNIQUE,
+	path VARCHAR(150) NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cli_settings (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    default_project_id INTEGER REFERENCES projects(project_id) ON DELETE SET NULL,
+    default_topic_id INTEGER REFERENCES topics(topic_id) ON DELETE SET NULL
 );
 CREATE TABLE IF NOT EXISTS topics (
 	topic_id INTEGER PRIMARY KEY AUTOINCREMENT,
-	title TEXT NOT NULL,
-	category TEXT NOT NULL DEFAULT '',
-	applicability TEXT NOT NULL DEFAULT '',
+	title VARCHAR(100) NOT NULL,
+	category VARCHAR(20) NOT NULL DEFAULT '',
+	applicability VARCHAR(200) NOT NULL DEFAULT '',
 	project_id INTEGER NOT NULL REFERENCES projects(project_id),
 	source_locations TEXT NOT NULL DEFAULT '[]',
 	learning_guides TEXT NOT NULL DEFAULT '[]',
@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS topics (
 CREATE TABLE IF NOT EXISTS learning_materials (
 	material_id INTEGER PRIMARY KEY AUTOINCREMENT,
 	topic_id INTEGER NOT NULL REFERENCES topics(topic_id) ON DELETE CASCADE,
-	kind TEXT NOT NULL CHECK (kind IN ('guide', 'example')),
+	kind VARCHAR(7) NOT NULL CHECK (kind IN ('guide', 'example')),
 	project_relative_path TEXT NOT NULL,
 	position INTEGER NOT NULL CHECK (position >= 0),
 	content TEXT NOT NULL,
@@ -133,11 +133,76 @@ CREATE INDEX IF NOT EXISTS idx_learning_materials_topic_kind ON learning_materia
 	if err := s.renameLegacyProjectColumn(); err != nil {
 		return fmt.Errorf("迁移主题项目外键列失败: %w", err)
 	}
+	rows, err := s.db.Query(`PRAGMA table_info(cli_settings)`)
+	if err != nil {
+		return fmt.Errorf("读取 CLI 设置结构失败: %w", err)
+	}
+	hasTopic := false
+	for rows.Next() {
+		var index int
+		var name, kind string
+		var required, primary int
+		var defaultValue sql.NullString
+		if err := rows.Scan(&index, &name, &kind, &required, &defaultValue, &primary); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == "default_topic_id" {
+			hasTopic = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if !hasTopic {
+		if _, err := s.db.Exec(`ALTER TABLE cli_settings ADD COLUMN default_topic_id INTEGER REFERENCES topics(topic_id) ON DELETE SET NULL`); err != nil {
+			return fmt.Errorf("迁移默认主题设置失败: %w", err)
+		}
+	}
 	return nil
 }
 
-// renameLegacyProjectColumn 将旧 schema 的主题项目外键列迁移为 project_id。
-// 已迁移或新建的数据库保持不变；若两种列同时存在则报错，避免猜测应保留的数据。
+// DefaultTopic 返回已设置的默认主题 ID；没有默认主题时返回提示错误。
+func (s *Store) DefaultTopic() (string, error) {
+	var id sql.NullInt64
+	if err := s.db.QueryRow(`SELECT default_topic_id FROM cli_settings WHERE singleton=1`).Scan(&id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", errors.New("尚未设置默认主题，请先运行 set-default-topic <主题ID>")
+		}
+		return "", fmt.Errorf("读取默认主题失败: %w", err)
+	}
+	if !id.Valid {
+		return "", errors.New("尚未设置默认主题，请先运行 set-default-topic <主题ID>")
+	}
+	return formatID(id.Int64), nil
+}
+
+// SetDefaultTopic 先确认主题存在，再保存它的 ID 作为默认主题。
+func (s *Store) SetDefaultTopic(id string) error {
+	numericID, err := parseID(id)
+	if err != nil {
+		return err
+	}
+	var exists int
+	if err := s.db.QueryRow(`SELECT count(*) FROM topics WHERE topic_id=?`, numericID).Scan(&exists); err != nil {
+		return fmt.Errorf("查询默认主题失败: %w", err)
+	}
+	if exists == 0 {
+		return fmt.Errorf("未找到主题 %s", id)
+	}
+	_, err = s.db.Exec(`INSERT INTO cli_settings(singleton, default_topic_id) VALUES (1, ?) ON CONFLICT(singleton) DO UPDATE SET default_topic_id=excluded.default_topic_id`, numericID)
+	if err != nil {
+		return fmt.Errorf("保存默认主题失败: %w", err)
+	}
+	return nil
+}
+
+// renameLegacyProjectColumn 将旧数据库中的 origin_project_id 改名为 project_id。
+// 新数据库或已迁移的数据库不需要修改。如果两个字段同时存在，函数会报错，避免误删数据。
 func (s *Store) renameLegacyProjectColumn() error {
 	rows, err := s.db.Query(`PRAGMA table_info(topics)`)
 	if err != nil {
@@ -173,16 +238,7 @@ func (s *Store) renameLegacyProjectColumn() error {
 	return nil
 }
 
-// AddTopic 校验并保存 CLI 提交的新主题，不附带生成内容快照。
-//
-// 输入格式版本必须为 2，标题和唯一所属项目必须有效，且同一项目不得重复登记同名
-// 主题。主题和生成 ID 在一个事务中写入；新增状态固定为
-// 待学习。成功返回包含 T 编号的主题；校验、关联查询、写入或提交失败时返回错误。
-func (s *Store) AddTopic(topic model.Topic) (model.Topic, error) {
-	return s.addTopic(topic, nil)
-}
-
-// AddTopicWithMaterials 在单个事务中保存主题及其生成材料快照。
+// AddTopicWithMaterials 在一个事务中同时保存主题和材料快照。
 func (s *Store) AddTopicWithMaterials(topic model.Topic, materials []model.LearningMaterialSnapshot) (model.Topic, error) {
 	if err := validateMaterialSnapshots(materials); err != nil {
 		return model.Topic{}, err
@@ -190,8 +246,8 @@ func (s *Store) AddTopicWithMaterials(topic model.Topic, materials []model.Learn
 	return s.addTopic(topic, materials)
 }
 
-// ReserveTopicIDs 通过事务内临时主题行推进 SQLite 自增序列，并返回可安全后续使用的编号。
-// 临时行在提交前删除；若后续学习流程失败，预留编号会成为空号，但不会留下主题记录。
+// ReserveTopicIDs 临时插入并删除主题行，让 SQLite 预留一组后续可用的编号。
+// 如果之后的学习流程失败，编号会留下空缺，但不会留下临时主题。
 func (s *Store) ReserveTopicIDs(projectName string, count int) ([]string, error) {
 	if count < 1 {
 		return nil, errors.New("预留主题 ID 数量必须大于零")
@@ -235,7 +291,7 @@ func (s *Store) ReserveTopicIDs(projectName string, count int) ([]string, error)
 	return formatted, nil
 }
 
-// addTopic 事务性保存主题；materials 非空时同时保存主题材料快照。
+// addTopic 在一个事务中保存主题；materials 非空时也保存对应材料快照。
 func (s *Store) addTopic(topic model.Topic, materials []model.LearningMaterialSnapshot) (model.Topic, error) {
 	if strings.TrimSpace(topic.Title) == "" {
 		return model.Topic{}, errors.New("主题标题不能为空")
@@ -286,7 +342,7 @@ func (s *Store) addTopic(topic model.Topic, materials []model.LearningMaterialSn
 	return topic, nil
 }
 
-// MaterialSnapshots 按材料类别和原始顺序读取主题的生成时正文快照。
+// MaterialSnapshots 按类别和保存顺序读取主题生成时的材料正文。
 func (s *Store) MaterialSnapshots(topicID, kind string) ([]model.LearningMaterialSnapshot, error) {
 	if kind != model.LearningMaterialKindGuide && kind != model.LearningMaterialKindExample {
 		return nil, fmt.Errorf("未知学习材料类别 %q", kind)
@@ -314,7 +370,31 @@ func (s *Store) MaterialSnapshots(topicID, kind string) ([]model.LearningMateria
 	return materials, nil
 }
 
-// validateMaterialSnapshots 检查数据库快照的类别、相对路径和顺序唯一性。
+// UpdateExampleSnapshots 在同一事务中更新指定主题已有的示例快照。
+func (s *Store) UpdateExampleSnapshots(topicID string, files []model.LearningMaterialSnapshot) error {
+	id, err := parseID(topicID)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, file := range files {
+		result, err := tx.Exec(`UPDATE learning_materials SET content=? WHERE topic_id=? AND kind='example' AND project_relative_path=? AND position=?`, file.Content, id, file.Path, file.Position)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil || count != 1 {
+			return fmt.Errorf("示例快照不存在或已变化: %s", file.Path)
+		}
+	}
+	return tx.Commit()
+}
+
+// validateMaterialSnapshots 检查快照类别有效，并确认路径和顺序没有重复。
 func validateMaterialSnapshots(materials []model.LearningMaterialSnapshot) error {
 	positions := make(map[string]struct{}, len(materials))
 	paths := make(map[string]struct{}, len(materials))
@@ -344,28 +424,64 @@ func validateMaterialSnapshots(materials []model.LearningMaterialSnapshot) error
 	return nil
 }
 
-// List 返回 learned 状态与参数一致的主题，并按数据库编号升序排列。
+// List 返回与 learned 状态一致的主题，并按主题 ID 从小到大排列。
 //
-// learned 为 true 表示已学会，false 表示待学习。每条结果包含来源项目名和相关项目名；
-// 查询、JSON 路径字段解码或关联读取失败时返回错误。
+// learned 为 true 时查询已学会主题，为 false 时查询待学习主题。每条结果包含所属项目名称；
+// 数据库查询或路径 JSON 解码失败时返回错误。
 func (s *Store) List(learned bool) ([]model.Topic, error) {
 	return s.queryTopics(`WHERE t.learned = ? ORDER BY t.topic_id`, learned)
 }
 
-// ListByProject 返回指定项目及掌握状态的主题，并按主题编号升序排列。
+// ListAll 返回所有项目的主题，并按主题 ID 从小到大排列。
+func (s *Store) ListAll() ([]model.Topic, error) {
+	return s.queryTopics(`ORDER BY t.topic_id`)
+}
+
+// DefaultProject 返回默认项目名称；返回空字符串表示查询所有项目。
+func (s *Store) DefaultProject() (string, error) {
+	var name string
+	err := s.db.QueryRow(`SELECT COALESCE((SELECT p.name FROM cli_settings s JOIN projects p ON p.project_id=s.default_project_id WHERE s.singleton=1), '')`).Scan(&name)
+	if err != nil {
+		return "", fmt.Errorf("读取默认项目失败: %w", err)
+	}
+	return name, nil
+}
+
+// SetDefaultProject 保存默认项目；传入空字符串会恢复为查询所有项目。
+func (s *Store) SetDefaultProject(name string) error {
+	if name == "" {
+		if _, err := s.db.Exec(`INSERT INTO cli_settings(singleton, default_project_id) VALUES (1, NULL) ON CONFLICT(singleton) DO UPDATE SET default_project_id=NULL`); err != nil {
+			return fmt.Errorf("重置默认项目失败: %w", err)
+		}
+		return nil
+	}
+	var id int64
+	if err := s.db.QueryRow(`SELECT project_id FROM projects WHERE name=?`, name).Scan(&id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("未找到项目 %q", name)
+		}
+		return fmt.Errorf("查询默认项目失败: %w", err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO cli_settings(singleton, default_project_id) VALUES (1, ?) ON CONFLICT(singleton) DO UPDATE SET default_project_id=excluded.default_project_id`, id); err != nil {
+		return fmt.Errorf("保存默认项目失败: %w", err)
+	}
+	return nil
+}
+
+// ListByProject 返回指定项目和学习状态的主题，并按主题 ID 排序。
 func (s *Store) ListByProject(learned bool, projectName string) ([]model.Topic, error) {
 	return s.queryTopics(`WHERE t.learned = ? AND origin.name = ? ORDER BY t.topic_id`, learned, projectName)
 }
 
-// ListAllByProject 返回指定项目所有掌握状态的主题，并按主题编号升序排列。
+// ListAllByProject 返回指定项目的所有主题，并按主题 ID 排序。
 func (s *Store) ListAllByProject(projectName string) ([]model.Topic, error) {
 	return s.queryTopics(`WHERE origin.name = ? ORDER BY t.topic_id`, projectName)
 }
 
-// Get 按 T 编号读取单个主题及其项目关联。
+// Get 按 T 编号读取主题及其所属项目信息。
 //
-// id 接受 T 或 t 前缀加正整数的形式，例如 T0001；格式错误、主题不存在、数据库查询
-// 或字段解码失败时返回错误。成功结果的 ID 统一格式化为大写 T 和至少四位数字。
+// id 格式为 T 加正整数，例如 T0001；也接受小写 t。格式错误、主题不存在或读取失败时返回错误。
+// 成功结果中的 ID 使用大写 T，数字部分至少四位。
 func (s *Store) Get(id string) (model.Topic, error) {
 	numericID, err := parseID(id)
 	if err != nil {
@@ -381,18 +497,18 @@ func (s *Store) Get(id string) (model.Topic, error) {
 	return topics[0], nil
 }
 
-// Search 对主题标题执行不区分大小写的包含匹配。
+// Search 查找标题中包含 keyword 的主题，不区分大小写。
 //
-// keyword 会被包在 LIKE 通配符之间，结果按主题编号升序返回；该方法不校验空关键词，
-// 调用方需在命令层决定空搜索的用户体验。SQL 或关联字段读取失败时返回错误。
+// 结果按主题 ID 排序。本方法不检查 keyword 是否为空，由命令层决定如何处理空关键词。
+// 查询失败时返回错误。
 func (s *Store) Search(keyword string) ([]model.Topic, error) {
 	return s.queryTopics(`WHERE lower(t.title) LIKE lower(?) ORDER BY t.topic_id`, "%"+keyword+"%")
 }
 
-// SetLearned 将指定主题设置为已学会或待学习状态。
+// SetLearned 将主题设为已学会或待学习。
 //
-// id 使用 T 编号，learned 为目标状态而非切换操作；因此重复设置同一状态仍表示成功，
-// 只有主题不存在或 ID、SQL 执行失败时才返回错误。
+// id 使用 T 编号。learned 表示要设置的目标状态；重复设置同一状态也会成功。
+// 主题不存在、编号无效或数据库更新失败时返回错误。
 func (s *Store) SetLearned(id string, learned bool) error {
 	numericID, err := parseID(id)
 	if err != nil {
@@ -412,10 +528,9 @@ func (s *Store) SetLearned(id string, learned bool) error {
 	return nil
 }
 
-// Projects 按数据库编号顺序返回已登记的项目范围。
+// Projects 按数据库编号顺序返回已登记项目。
 //
-// 每条记录包含生成的 P 编号、语言、名称和路径；查询、扫描或遍历失败时返回错误，
-// 成功但没有项目时返回空切片或 nil 切片。
+// 每条记录包含 P 编号、语言、名称和路径。读取失败时返回错误；没有项目时返回空结果。
 func (s *Store) Projects() ([]model.Project, error) {
 	rows, err := s.db.Query(`SELECT project_id, language, name, path FROM projects ORDER BY project_id`)
 	if err != nil {
@@ -438,10 +553,9 @@ func (s *Store) Projects() ([]model.Project, error) {
 	return projects, nil
 }
 
-// DeleteProject 在一个事务中删除指定项目、主题及其生成材料快照。
+// DeleteProject 在一个事务中删除项目、所属主题和学习材料快照。
 //
-// name 必须精确匹配已登记项目名称；成功返回删除的主题数。项目不存在或任一查询、删除、
-// 提交失败时回滚并返回错误。
+// name 必须与已登记项目名称完全相同。成功时返回删除的主题数；项目不存在或删除、提交失败时会回滚并返回错误。
 func (s *Store) DeleteProject(name string) (int, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -459,6 +573,9 @@ func (s *Store) DeleteProject(name string) (int, error) {
 	var topicCount int
 	if err := tx.QueryRow(`SELECT count(*) FROM topics WHERE project_id=?`, projectID).Scan(&topicCount); err != nil {
 		return 0, fmt.Errorf("统计项目主题失败: %w", err)
+	}
+	if _, err := tx.Exec(`UPDATE cli_settings SET default_topic_id=NULL WHERE default_topic_id IN (SELECT topic_id FROM topics WHERE project_id=?)`, projectID); err != nil {
+		return 0, fmt.Errorf("清除默认主题失败: %w", err)
 	}
 	if _, err := tx.Exec(`DELETE FROM learning_materials WHERE topic_id IN (SELECT topic_id FROM topics WHERE project_id=?)`, projectID); err != nil {
 		return 0, fmt.Errorf("删除项目材料快照失败: %w", err)
@@ -483,9 +600,9 @@ func (s *Store) DeleteProject(name string) (int, error) {
 	return topicCount, nil
 }
 
-// RegisterProject 登记新项目，若相同路径已有记录则返回现有项目。
+// RegisterProject 登记项目；如果路径已经登记，就返回已有记录。
 //
-// project 的语言、名称和绝对路径必须非空；名称冲突或数据库读写失败时返回错误。
+// project 必须包含语言、名称和绝对路径。名称冲突或数据库操作失败时返回错误。
 func (s *Store) RegisterProject(project model.Project) (model.Project, error) {
 	project.Name = strings.TrimSpace(project.Name)
 	project.Language = strings.TrimSpace(project.Language)
@@ -521,19 +638,18 @@ func (s *Store) RegisterProject(project model.Project) (model.Project, error) {
 	return project, nil
 }
 
-// queryTopics 在 Store 连接上按给定条件加载主题及唯一所属项目。
+// queryTopics 按条件读取主题和各自所属项目。
 //
-// condition 是内部调用者提供的 SQL 条件片段，args 为绑定参数；调用方不得把外部输入
-// 直接拼接到 condition。字段解析或 SQL 执行失败时返回错误。
+// condition 和 args 只能由内部代码提供。外部输入必须通过 args 绑定，不能拼进 SQL 条件。
+// 查询或字段解码失败时返回错误。
 func (s *Store) queryTopics(condition string, args ...any) ([]model.Topic, error) {
 	return queryTopics(s.db, condition, args...)
 }
 
-// queryTopics 从查询接口加载完整主题对象及其唯一所属项目。
+// queryTopics 从数据库查询对象读取主题完整信息和所属项目。
 //
-// 条件片段和绑定参数由内部调用者提供；结果包括主题主表字段、所属项目名称和 JSON
-// 编码的路径集合。任何 SQL 扫描、JSON 解码或行关闭失败都会返回错误，避免把不完整
-// 主题交给上层。
+// 条件和绑定参数由内部代码提供。结果包含主题字段、项目名称和 JSON 格式的路径列表。
+// 数据库读取、JSON 解析或关闭查询结果失败时返回错误，不向上层交付不完整主题。
 func queryTopics(queryer sqlQueryer, condition string, args ...any) ([]model.Topic, error) {
 	query := `SELECT t.topic_id, t.title, t.category, t.applicability, origin.name, t.source_locations, t.learning_guides, t.example_scripts, t.notes, t.learned
 FROM topics t JOIN projects origin ON origin.project_id=t.project_id ` + condition
@@ -630,9 +746,7 @@ func insertTopicAt(exec interface {
 	return id, nil
 }
 
-// nonNil 将 nil 切片转换为空切片，以便 JSON 持久化为 [] 而不是 null。
-//
-// 非 nil 输入原样返回，不复制底层数组。
+// nonNil 把 nil 切片转为空切片，使 JSON 保存为 [] 而不是 null。其他切片原样返回。
 func nonNil(values []string) []string {
 	if values == nil {
 		return []string{}
@@ -640,9 +754,9 @@ func nonNil(values []string) []string {
 	return values
 }
 
-// equalStrings 判断两个字符串切片是否长度相同且每个位置的值相同。
+// equalStrings 按顺序比较两个字符串切片是否相同。
 //
-// 函数按顺序比较，不对输入排序或修改；nil 与空切片在长度上相同，因此视为相等。
+// 函数不会修改或排序输入；nil 切片和空切片视为相同。
 func equalStrings(left, right []string) bool {
 	if len(left) != len(right) {
 		return false
@@ -655,17 +769,15 @@ func equalStrings(left, right []string) bool {
 	return true
 }
 
-// formatID 将 SQLite 自增主题编号格式化为 CLI 使用的 T 编号。
+// formatID 将数据库主题编号转换为 CLI 使用的 T 编号。
 //
-// 输出至少包含四位数字；更大的编号不会截断，例如 12345 会生成 T12345。
+// 数字部分至少四位；位数更多时保留完整编号，例如 12345 转为 T12345。
 func formatID(id int64) string {
 	return fmt.Sprintf("T%04d", id)
 }
 
-// parseID 校验 T 编号并返回对应的正整数数据库主键。
-//
-// 输入可使用大写或小写 T 前缀，数字部分必须能解析为大于零的 int64；其他格式返回
-// 包含期望格式的错误，不访问数据库。
+// parseID 检查 T 编号并返回对应的正整数数据库 ID。
+// T 前缀可大写或小写；数字必须大于零且能放入 int64。格式错误时返回用法提示，不查询数据库。
 func parseID(id string) (int64, error) {
 	if len(id) < 2 || (id[0] != 'T' && id[0] != 't') {
 		return 0, fmt.Errorf("无效主题 ID %q，应为 T0001 格式", id)

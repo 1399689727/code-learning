@@ -1,4 +1,4 @@
-// Package learningmaterials 校验模型生成的材料引用并安全写入项目学习目录。
+// Package learningmaterials 检查学习材料路径，并把材料写入项目目录。
 package learningmaterials
 
 import (
@@ -11,12 +11,12 @@ import (
 	"code-learning/internal/model"
 )
 
-// Service 实现学习材料路径检查和安全写入。
+// Service 检查学习材料的位置，并负责写入文件。
 type Service struct{}
 
-// Validate 检查每条主题引用都指向所选项目内的有效源码或生成材料。
-// 学习指南和示例脚本必须是项目 `code-learning/` 下的绝对路径，并对应本次生成文件；
-// 源码位置必须是项目内相对路径且指向现存文件。符号链接解析后仍须留在允许目录，否则返回错误。
+// Validate 检查主题引用是否指向有效文件。
+// 指南和示例必须指向本次生成的项目 code-learning 目录文件；源码位置必须指向项目内已存在的文件。
+// 如果符号链接把路径引到允许目录之外，函数会返回错误。
 func (Service) Validate(root string, result model.LearningResult) error {
 	allowedGuides := make(map[string]bool, len(result.Files))
 	filePaths := make([]string, 0, len(result.Files))
@@ -78,9 +78,9 @@ func (Service) Validate(root string, result model.LearningResult) error {
 	return nil
 }
 
-// Write 将本次模型生成文件逐个新建于项目 `code-learning/` 子目录。
-// 文件路径必须为目录内相对路径；拒绝越界、符号链接逃逸和覆盖已有文件，并返回已成功创建的路径。
-// 写入不是整批原子操作：后续文件失败时，之前创建的文件保留，当前未完整写入的文件会尝试删除。
+// Write 将模型生成的文件逐个新建在项目的 code-learning 目录里。
+// 文件路径必须是该目录下的相对路径。函数拒绝写到目录外、跟随符号链接写出目录或覆盖已有文件，并返回已创建文件的路径。
+// 如果后续文件写入失败，之前写好的文件会保留；当前没写完整的文件会尝试删除。
 func (Service) Write(projectRoot string, files []model.LearningFile) ([]string, error) {
 	resolvedRoot, err := filepath.EvalSymlinks(projectRoot)
 	if err != nil {
@@ -141,8 +141,8 @@ func (Service) Write(projectRoot string, files []model.LearningFile) ([]string, 
 	return created, nil
 }
 
-// WriteProjectGuide 原子更新项目 code-learning 目录中的系统管理指南副本。
-// 只允许替换常规文件，拒绝目录符号链接或目标文件符号链接，避免覆盖到项目目录之外。
+// WriteProjectGuide 更新项目 code-learning 目录里的指南副本。
+// 函数只替换普通文件；如果目录或目标文件是符号链接，就停止写入，避免改到项目目录以外的文件。
 func (Service) WriteProjectGuide(projectRoot, content string) (string, error) {
 	resolvedRoot, err := filepath.EvalSymlinks(projectRoot)
 	if err != nil {
@@ -192,7 +192,7 @@ func (Service) WriteProjectGuide(projectRoot, content string) (string, error) {
 	return target, nil
 }
 
-// rejectSymlinkParents 阻止生成路径通过已有符号链接跳出学习材料目录。
+// rejectSymlinkParents 检查写入路径经过的父目录，发现符号链接就停止写入，避免文件被写到学习材料目录以外。
 func rejectSymlinkParents(base, parent string) error {
 	relative, err := filepath.Rel(base, parent)
 	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {

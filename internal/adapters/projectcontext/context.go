@@ -1,4 +1,4 @@
-// Package projectcontext 识别目标项目并收集有大小预算的学习上下文。
+// Package projectcontext 识别项目语言，并收集供学习流程使用的项目资料。
 package projectcontext
 
 import (
@@ -18,7 +18,7 @@ import (
 	"code-learning/internal/model"
 )
 
-// Service 实现项目语言识别与学习上下文收集。
+// Service 负责判断项目语言和收集学习资料。
 type Service struct {
 	Logger *zap.SugaredLogger // 由命令入口注入；nil 时不记录调试信息。
 }
@@ -32,10 +32,10 @@ const (
 	maxContextTopics        = 12 * 1024
 )
 
-// Detect 根据项目根目录的清单识别当前支持的主要语言。
+// Detect 根据项目根目录中的配置文件判断项目使用的主要语言。
 //
-// Go 使用 go.mod 标识，Python 使用 pyproject.toml 或 requirements.txt；同时命中两类
-// 清单或均未命中时返回错误，避免将项目以错误语言登记。
+// Go 项目需要 go.mod；Python 项目需要 pyproject.toml 或 requirements.txt。
+// 两类文件都存在或都不存在时会返回错误，避免用错误语言登记项目。
 func (Service) Detect(root string) (string, error) {
 	markers := map[string][]string{
 		"Go":     {"go.mod"},
@@ -61,10 +61,9 @@ func (Service) Detect(root string) (string, error) {
 	return "", errors.New("无法识别项目语言：根目录需要 go.mod、pyproject.toml 或 requirements.txt")
 }
 
-// Collect 为两个学习 agent 收集同一份受限项目上下文。
-// 它读取可用的项目入口资料和适用标准，优先用限时 CodeGraph 分析源码，失败时回退读取源码，
-// 并附上源码路径索引及中央目录中的两种掌握状态主题；不存在的可选文档跳过，其他读取/查询错误返回。
-// 返回文本最多 96 KiB，按分类和单文件预算裁剪；普通文本保持 UTF-8 边界，主题片段保持有效 JSON。
+// Collect 为规划和材料生成阶段收集同一份项目资料。
+// 它读取项目说明和适用标准，先尝试用 CodeGraph 分析源码；失败时直接读取源码，并附上源码路径和已有主题。
+// 缺少可选文档时跳过；其他读取或数据库查询失败时返回错误。结果最多 96 KiB，裁剪时不会截断 UTF-8 字符或破坏主题 JSON。
 func (service Service) Collect(ctx context.Context, root string, project model.Project, store ports.TopicCatalog) (string, error) {
 	var contextText strings.Builder
 	contextText.WriteString("项目路径：" + root + "\n项目名称：" + project.Name + "\n项目语言：" + project.Language + "\n")
@@ -171,7 +170,7 @@ func (service Service) Collect(ctx context.Context, root string, project model.P
 	return contextText.String(), nil
 }
 
-// appendContextSection 按多个剩余预算追加 UTF-8 文本，并在裁剪时注明内容不完整。
+// appendContextSection 按剩余字节数添加文本，超出上限时保留完整 UTF-8 字符并注明内容已裁剪。
 func appendContextSection(dst *strings.Builder, title string, content []byte, budgets ...*int) bool {
 	header := []byte("\n--- " + title + " ---\n")
 	remaining := maxLearningContextBytes - dst.Len()
@@ -211,7 +210,7 @@ func appendContextSection(dst *strings.Builder, title string, content []byte, bu
 	return !truncated
 }
 
-// validUTF8Prefix 返回不超过 limit 且不会从 UTF-8 多字节字符中间切开的前缀长度。
+// validUTF8Prefix 返回不超过 limit 的文本长度，并确保结尾没有切断 UTF-8 字符。
 func validUTF8Prefix(content []byte, limit int) int {
 	if limit >= len(content) {
 		return len(content)
@@ -222,7 +221,7 @@ func validUTF8Prefix(content []byte, limit int) int {
 	return limit
 }
 
-// fitTopicContext 在字节预算内保留尽可能多的主题记录，并用有效 JSON 报告省略数量。
+// fitTopicContext 在大小限制内尽量保留更多主题，并用有效 JSON 标明省略了多少条。
 func fitTopicContext(topics []model.Topic, budget int) ([]byte, error) {
 	type topicEnvelope struct {
 		Topics       []model.Topic `json:"topics"`
@@ -242,7 +241,7 @@ func fitTopicContext(topics []model.Topic, budget int) ([]byte, error) {
 	return json.Marshal(topicEnvelope{Topics: selected, OmittedCount: len(topics) - len(selected)})
 }
 
-// collectProjectSourceIndex 列出目标项目真实存在的 Go、Python 和 SQL 源文件路径。
+// collectProjectSourceIndex 列出项目中实际存在的 Go、Python 和 SQL 文件。
 func collectProjectSourceIndex(root string) (string, error) {
 	const maxPaths = 400
 	var paths []string
@@ -292,7 +291,7 @@ func collectProjectSourceIndex(root string) (string, error) {
 	return index.String(), nil
 }
 
-// collectSourceFallback 有界读取 Go/Python 源文件，在 CodeGraph 查询失败时提供可核查的源码上下文。
+// collectSourceFallback 在 CodeGraph 查询失败时读取有限数量的 Go 和 Python 源文件，作为源码参考。
 func collectSourceFallback(root string) (string, error) {
 	var output strings.Builder
 	count, total := 0, 0

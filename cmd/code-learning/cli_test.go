@@ -1,4 +1,4 @@
-// Package main 的 clean 测试覆盖项目路径边界、文件清理和数据库失败恢复。
+// Package main 测试项目清理的路径限制、文件删除和数据库失败恢复。
 package main
 
 import (
@@ -17,7 +17,21 @@ import (
 	"code-learning/internal/model"
 )
 
-// runClean 为命令层清理测试构造对应的本地适配器。
+// TestRemovedTopicAddCommand 检查手动新增命令已不能使用，也不再出现在帮助中。
+func TestRemovedTopicAddCommand(t *testing.T) {
+	_, err := ParseArgs([]string{"topic", "add", "--json"})
+	var unknown UnknownCommandError
+	if !errors.As(err, &unknown) || unknown.Name != "topic" {
+		t.Fatalf("expected unknown topic command, got %v", err)
+	}
+	var help bytes.Buffer
+	printHelp(&help)
+	if strings.Contains(help.String(), "topic add") {
+		t.Fatal("help still contains removed topic add command")
+	}
+}
+
+// runClean 为清理命令测试创建本地文件操作。
 func runClean(args []string, stdout io.Writer) error {
 	databaseRoot := os.Getenv("CODE_LEARNING_HOME")
 	cleaner := app.Cleaner{Stores: sqlite.Factory{}, Files: localfs.OS{}}
@@ -27,7 +41,7 @@ func runClean(args []string, stdout io.Writer) error {
 	return runCleanWith(args, stdout, dependencies)
 }
 
-// TestRunCleanRemovesOnlySelectedProject 验证清理同时移除目标项目目录和关联记录，且保留其他项目。
+// TestRunCleanRemovesOnlySelectedProject 检查清理只删除指定项目目录和记录，并保留其他项目。
 func TestRunCleanRemovesOnlySelectedProject(t *testing.T) {
 	databaseRoot := t.TempDir()
 	t.Setenv("CODE_LEARNING_HOME", databaseRoot)
@@ -79,7 +93,7 @@ func TestRunCleanRemovesOnlySelectedProject(t *testing.T) {
 	}
 }
 
-// TestRunCleanRejectsUnregisteredProject 验证未登记项目不会触碰其目录或中央数据库记录。
+// TestRunCleanRejectsUnregisteredProject 检查未登记项目不会被删除或改动。
 func TestRunCleanRejectsUnregisteredProject(t *testing.T) {
 	databaseRoot := t.TempDir()
 	t.Setenv("CODE_LEARNING_HOME", databaseRoot)
@@ -111,7 +125,7 @@ func TestRunCleanRejectsUnregisteredProject(t *testing.T) {
 	}
 }
 
-// TestRunCleanRejectsInvalidArgumentsAndPaths 验证参数数量、相对路径和不存在路径均会失败。
+// TestRunCleanRejectsInvalidArgumentsAndPaths 检查参数数量错误、相对路径和不存在路径都会被拒绝。
 func TestRunCleanRejectsInvalidArgumentsAndPaths(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("CODE_LEARNING_HOME", filepath.Join(root, "central"))
@@ -136,7 +150,7 @@ func TestRunCleanRejectsInvalidArgumentsAndPaths(t *testing.T) {
 	}
 }
 
-// TestRunCleanRemovesDatabaseRecordsWhenLearningDirectoryIsMissing 验证缺少学习目录时仍能删除项目和主题记录。
+// TestRunCleanRemovesDatabaseRecordsWhenLearningDirectoryIsMissing 检查学习目录缺失时仍会删除项目和主题记录。
 func TestRunCleanRemovesDatabaseRecordsWhenLearningDirectoryIsMissing(t *testing.T) {
 	databaseRoot := t.TempDir()
 	t.Setenv("CODE_LEARNING_HOME", databaseRoot)
@@ -166,7 +180,7 @@ func TestRunCleanRemovesDatabaseRecordsWhenLearningDirectoryIsMissing(t *testing
 	}
 }
 
-// TestRunCleanDoesNotInitializeDatabaseForUnregisteredProject 验证未登记路径不会触发中央数据库 schema 初始化。
+// TestRunCleanDoesNotInitializeDatabaseForUnregisteredProject 检查清理未登记项目时不会创建数据库或表。
 func TestRunCleanDoesNotInitializeDatabaseForUnregisteredProject(t *testing.T) {
 	databaseRoot := t.TempDir()
 	t.Setenv("CODE_LEARNING_HOME", databaseRoot)
@@ -201,7 +215,7 @@ func TestRunCleanDoesNotInitializeDatabaseForUnregisteredProject(t *testing.T) {
 	}
 }
 
-// TestRunCleanRejectsLearningDirectorySymlink 验证清理不会跟随项目学习目录符号链接。
+// TestRunCleanRejectsLearningDirectorySymlink 检查学习目录是符号链接时清理会停止。
 func TestRunCleanRejectsLearningDirectorySymlink(t *testing.T) {
 	databaseRoot := t.TempDir()
 	t.Setenv("CODE_LEARNING_HOME", databaseRoot)
@@ -233,7 +247,7 @@ func TestRunCleanRejectsLearningDirectorySymlink(t *testing.T) {
 	}
 }
 
-// TestRunCleanRestoresDirectoryWhenDatabaseDeleteFails 验证事务失败后恢复隔离目录并保留数据库数据。
+// TestRunCleanRestoresDirectoryWhenDatabaseDeleteFails 检查数据库删除失败后目录会恢复，记录会保留。
 func TestRunCleanRestoresDirectoryWhenDatabaseDeleteFails(t *testing.T) {
 	databaseRoot := t.TempDir()
 	t.Setenv("CODE_LEARNING_HOME", databaseRoot)
@@ -289,7 +303,7 @@ func TestRunCleanRestoresDirectoryWhenDatabaseDeleteFails(t *testing.T) {
 	}
 }
 
-// createCleanTestProject 创建路径已规范化的空项目目录。
+// createCleanTestProject 创建一个空项目目录，并返回规范化路径。
 func createCleanTestProject(t *testing.T, name string) string {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), name)
@@ -303,7 +317,7 @@ func createCleanTestProject(t *testing.T, name string) string {
 	return resolved
 }
 
-// openCleanTestStore 打开测试专用的中央 SQLite 数据库。
+// openCleanTestStore 打开测试使用的 SQLite 数据库。
 func openCleanTestStore(t *testing.T, databaseRoot string) *sqlite.Store {
 	t.Helper()
 	store, err := sqlite.Open(filepath.Join(databaseRoot, "code-learning.db"))
@@ -313,7 +327,7 @@ func openCleanTestStore(t *testing.T, databaseRoot string) *sqlite.Store {
 	return store
 }
 
-// registerCleanTestProject 将指定项目登记到测试数据库。
+// registerCleanTestProject 在测试数据库中登记项目。
 func registerCleanTestProject(t *testing.T, store *sqlite.Store, name, path string) {
 	t.Helper()
 	if _, err := store.RegisterProject(model.Project{Language: "Go", Name: name, Path: path}); err != nil {
@@ -321,10 +335,10 @@ func registerCleanTestProject(t *testing.T, store *sqlite.Store, name, path stri
 	}
 }
 
-// addCleanTestTopic 添加测试主题，并按需标记为已学会。
+// addCleanTestTopic 添加测试主题，并按需设为已学会。
 func addCleanTestTopic(t *testing.T, store *sqlite.Store, projectName, title string, learned bool) {
 	t.Helper()
-	if _, err := store.AddTopic(model.Topic{SchemaVersion: 2, Title: title, OriginProject: projectName}); err != nil {
+	if _, err := store.AddTopicWithMaterials(model.Topic{SchemaVersion: 2, Title: title, OriginProject: projectName}, nil); err != nil {
 		t.Fatalf("add topic %q: %v", title, err)
 	}
 	if learned {
@@ -341,5 +355,30 @@ func addCleanTestTopic(t *testing.T, store *sqlite.Store, projectName, title str
 			}
 		}
 		t.Fatalf("new topic %q was not found", title)
+	}
+}
+
+// TestListCommandsRejectJSON 检查列表命令会拒绝不支持的选项。
+func TestListCommandsRejectJSON(t *testing.T) {
+	for _, args := range [][]string{
+		{"projects", "--json"},
+		{"topics", "discovery", "--all"},
+		{"topics", "discovery", "--json"},
+		{"topics", "discovery", "--all", "--json"},
+	} {
+		if _, err := ParseArgs(args); err == nil {
+			t.Errorf("expected error for %v", args)
+		}
+	}
+	options, err := ParseArgs([]string{"--all", "--debug"})
+	if err != nil || !options.All || !options.Debug {
+		t.Fatalf("expected --all to remain supported, got %+v, %v", options, err)
+	}
+	var help bytes.Buffer
+	if err := printHelp(&help); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(help.String(), "--json") {
+		t.Fatal("help still contains removed option")
 	}
 }

@@ -1,4 +1,4 @@
-// Package app 使用轻量静态图编排 Qwen 学习 agent 与 Go 持久化节点。
+// Package app 使用 Go Graph 编排 Qwen 学习 agent 与持久化节点。
 package app
 
 import (
@@ -6,15 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"code-learning/internal/model"
+	"trpc.group/trpc-go/trpc-agent-go/agent"
+	trpcgraph "trpc.group/trpc-go/trpc-agent-go/graph"
 )
 
-// learningNode 标识学习图中的阶段；阶段名同时决定唯一允许的前进路径。
+// learningNode 标识学习图中的阶段；节点之间的边定义前进路径。
 type learningNode string
 
 // 学习图节点按项目准备、规划、检查、可选的材料生成与持久化顺序执行。
@@ -24,6 +27,7 @@ const (
 	reviewPlanNode          learningNode = "review_plan"
 	generateMaterialsNode   learningNode = "generate_materials"
 	reviewMaterialsNode     learningNode = "review_materials"
+	repairExamplesNode      learningNode = "repair_examples"
 	persistLearningNode     learningNode = "persist_learning"
 	refreshProjectGuideNode learningNode = "refresh_project_guide"
 	completeLearningNode    learningNode = "complete"
@@ -56,68 +60,98 @@ type learningGraph struct {
 // 文件适配器可能已创建前序文件，但本图不会把这些路径复制到 Output，调用方不得假设回滚。
 func (graph learningGraph) run(ctx context.Context, projectPath string) (LearningRunResult, error) {
 	state := LearningState{RequestedPath: projectPath}
-	node := prepareProjectNode
-	for {
-		switch node {
-		case prepareProjectNode:
-			if err := graph.runStage("prepare_project", func() error { return graph.prepareProject(ctx, &state) }); err != nil {
-				return state.Output, err
+	const stateKey = "learning_state"
+	schema := trpcgraph.NewStateSchema().AddField(stateKey, trpcgraph.StateField{
+		Type: reflect.TypeOf(&LearningState{}), DisableDeepCopy: true,
+	})
+	workflow := trpcgraph.NewStateGraph(schema)
+	var stageErr error
+	completed := false
+	addStage := func(node learningNode, operation func(context.Context, *LearningState) error) {
+		workflow.AddNode(string(node), func(ctx context.Context, values trpcgraph.State) (any, error) {
+			current, ok := trpcgraph.GetStateValue[*LearningState](values, stateKey)
+			if !ok || current == nil {
+				stageErr = errors.New("学习工作流状态缺失")
+				return nil, stageErr
 			}
-			node = planTopicsNode
-		case planTopicsNode:
-			if err := graph.runStage("plan_topics", func() error { return graph.planTopics(ctx, &state) }); err != nil {
-				return state.Output, err
+			stageErr = graph.runStage(string(node), func() error { return operation(ctx, current) })
+			if stageErr != nil {
+				return nil, stageErr
 			}
-			node = reviewPlanNode
-		case reviewPlanNode:
-			if err := graph.runStage("review_plan", func() error { return graph.reviewPlan(&state) }); err != nil {
-				return state.Output, err
-			}
-			if len(state.Plan.Topics) == 0 {
-				if graph.learner.Logger != nil {
-					graph.learner.Logger.Debugw("learn.material_generation.skipped", "reason", "empty_plan")
-				}
-				state.Output.Summary = state.Plan.Summary
-				if strings.TrimSpace(state.Output.Summary) == "" {
-					state.Output.Summary = "未发现需要新建的学习主题。"
-				}
-				state.Output.SkippedTopics = append([]model.Topic(nil), state.Output.SkippedTopics...)
-				node = refreshProjectGuideNode
-			} else {
-				if graph.learner.Logger != nil {
-					graph.learner.Logger.Debugw("learn.material_generation.required", "topic_count", len(state.Plan.Topics))
-				}
-				node = generateMaterialsNode
-			}
-		case generateMaterialsNode:
-			if err := graph.runStage("generate_materials", func() error { return graph.generateMaterials(ctx, &state) }); err != nil {
-				return state.Output, err
-			}
-			node = reviewMaterialsNode
-		case reviewMaterialsNode:
-			if err := graph.runStage("review_materials", func() error { return graph.reviewMaterials(&state) }); err != nil {
-				return state.Output, err
-			}
-			node = persistLearningNode
-		case persistLearningNode:
-			if err := graph.runStage("persist_learning", func() error { return graph.persistLearning(&state) }); err != nil {
-				return state.Output, err
-			}
-			node = refreshProjectGuideNode
-		case refreshProjectGuideNode:
-			if err := graph.runStage("refresh_project_guide", func() error { return graph.refreshProjectGuide(&state) }); err != nil {
-				return state.Output, err
-			}
-			node = completeLearningNode
-		case completeLearningNode:
+			return trpcgraph.State{stateKey: current}, nil
+		})
+	}
+	addStage(prepareProjectNode, graph.prepareProject)
+	addStage(planTopicsNode, graph.planTopics)
+	addStage(reviewPlanNode, func(_ context.Context, state *LearningState) error { return graph.reviewPlan(state) })
+	addStage(generateMaterialsNode, graph.generateMaterials)
+	addStage(reviewMaterialsNode, func(_ context.Context, state *LearningState) error { return graph.reviewMaterials(state) })
+	addStage(repairExamplesNode, graph.repairExamples)
+	addStage(persistLearningNode, func(_ context.Context, state *LearningState) error { return graph.persistLearning(state) })
+	addStage(refreshProjectGuideNode, func(_ context.Context, state *LearningState) error { return graph.refreshProjectGuide(state) })
+	workflow.AddNode(string(completeLearningNode), func(_ context.Context, _ trpcgraph.State) (any, error) {
+		completed = true
+		if graph.learner.Logger != nil {
+			graph.learner.Logger.Debugw("learn.completed", "file_count", len(state.Output.Files), "topic_count", len(state.Output.Topics))
+		}
+		return trpcgraph.State{}, nil
+	})
+	workflow.SetEntryPoint(string(prepareProjectNode))
+	workflow.AddEdge(string(prepareProjectNode), string(planTopicsNode))
+	workflow.AddEdge(string(planTopicsNode), string(reviewPlanNode))
+	workflow.AddConditionalEdges(string(reviewPlanNode), func(_ context.Context, _ trpcgraph.State) (string, error) {
+		if len(state.Plan.Topics) == 0 {
 			if graph.learner.Logger != nil {
-				graph.learner.Logger.Debugw("learn.completed", "file_count", len(state.Output.Files), "topic_count", len(state.Output.Topics))
+				graph.learner.Logger.Debugw("learn.material_generation.skipped", "reason", "empty_plan")
 			}
-			return state.Output, nil
-		default:
-			return state.Output, fmt.Errorf("未知学习工作流节点 %q", node)
+			state.Output.Summary = state.Plan.Summary
+			if strings.TrimSpace(state.Output.Summary) == "" {
+				state.Output.Summary = "未发现需要新建的学习主题。"
+			}
+			state.Output.SkippedTopics = append([]model.Topic(nil), state.Output.SkippedTopics...)
+			return "empty", nil
+		}
+		if graph.learner.Logger != nil {
+			graph.learner.Logger.Debugw("learn.material_generation.required", "topic_count", len(state.Plan.Topics))
+		}
+		return "generate", nil
+	}, map[string]string{"empty": string(refreshProjectGuideNode), "generate": string(generateMaterialsNode)})
+	workflow.AddEdge(string(generateMaterialsNode), string(reviewMaterialsNode))
+	workflow.AddEdge(string(reviewMaterialsNode), string(repairExamplesNode))
+	workflow.AddEdge(string(repairExamplesNode), string(persistLearningNode))
+	workflow.AddEdge(string(persistLearningNode), string(refreshProjectGuideNode))
+	workflow.AddEdge(string(refreshProjectGuideNode), string(completeLearningNode))
+	workflow.SetFinishPoint(string(completeLearningNode))
+	compiled, err := workflow.Compile()
+	if err != nil {
+		return state.Output, fmt.Errorf("编译学习工作流失败: %w", err)
+	}
+	executor, err := trpcgraph.NewExecutor(compiled, trpcgraph.WithMaxConcurrency(1))
+	if err != nil {
+		return state.Output, fmt.Errorf("创建学习工作流执行器失败: %w", err)
+	}
+	invocation := agent.NewInvocation()
+	invocation.AgentName = "code-learning"
+	events, err := executor.Execute(ctx, trpcgraph.State{stateKey: &state}, invocation)
+	if err != nil {
+		return state.Output, err
+	}
+	var executionErr error
+	for event := range events {
+		if event.IsTerminalError() && event.Response.Error != nil {
+			executionErr = errors.New(event.Response.Error.Message)
 		}
 	}
+	if stageErr != nil {
+		return state.Output, stageErr
+	}
+	if executionErr != nil {
+		return state.Output, executionErr
+	}
+	if !completed {
+		return state.Output, errors.New("学习工作流未完成")
+	}
+	return state.Output, nil
 }
 
 // refreshProjectGuide 从 SQLite 当前记录拼装项目指南，并原子刷新项目目录中的本地副本。
@@ -447,7 +481,7 @@ func (graph learningGraph) reviewMaterials(state *LearningState) error {
 	result := model.LearningResult{
 		ProjectPath: materials.ProjectPath,
 		Summary:     materials.Summary,
-		Files:       materials.Files,
+		Files:       append([]model.LearningFile(nil), materials.Files...),
 		Topics:      make([]model.LearningTopicEntry, 0, len(state.Plan.Topics)),
 	}
 	if strings.TrimSpace(result.Summary) == "" {
@@ -480,6 +514,69 @@ func (graph learningGraph) reviewMaterials(state *LearningState) error {
 		graph.learner.Logger.Debugw("learn.materials.reviewed", "file_count", len(result.Files), "topic_count", len(result.Topics), "content_bytes", totalContent, "outcome", "success")
 	}
 	return nil
+}
+
+// repairExamplesNode 编译刚生成的 Go 示例，并在写文件前把修复正文放回持久化输入。
+// 它只读取已审查的材料；非 Go 项目直接进入下一节点，失败时不会预留主题 ID。
+func (graph learningGraph) repairExamples(ctx context.Context, state *LearningState) error {
+	if state.Project.Language != "Go" {
+		return nil
+	}
+	base := filepath.Join(state.ProjectRoot, "code-learning")
+	files := make(map[string]string, len(state.Result.Files))
+	for _, file := range state.Result.Files {
+		files[filepath.Clean(filepath.Join(base, file.Path))] = file.Content
+	}
+	var topics []model.CodeRepairTopic
+	for _, entry := range state.Result.Topics {
+		group := model.CodeRepairTopic{Topic: model.Topic{
+			Title: entry.Title, Category: entry.Category, Applicability: entry.Applicability,
+			OriginProject: state.Project.Name, SourceLocations: entry.SourceLocations, Notes: entry.Notes,
+		}}
+		for index, path := range entry.LearningGuides {
+			content, ok := files[filepath.Clean(path)]
+			if !ok {
+				return fmt.Errorf("学习指南缺少生成正文: %s", path)
+			}
+			relative, err := filepath.Rel(state.ProjectRoot, path)
+			if err != nil {
+				return err
+			}
+			group.Guides = append(group.Guides, model.LearningMaterialSnapshot{
+				Kind: model.LearningMaterialKindGuide, Path: filepath.ToSlash(relative), Position: index, Content: content,
+			})
+		}
+		for _, path := range entry.ExampleScripts {
+			if filepath.Ext(path) != ".go" {
+				continue
+			}
+			content, ok := files[filepath.Clean(path)]
+			if !ok {
+				return fmt.Errorf("Go 示例缺少生成正文: %s", path)
+			}
+			relative, err := filepath.Rel(state.ProjectRoot, path)
+			if err != nil {
+				return err
+			}
+			group.Files = append(group.Files, model.FixFile{Path: filepath.ToSlash(relative), Content: content})
+		}
+		if len(group.Files) != 0 {
+			topics = append(topics, group)
+		}
+	}
+	if len(topics) == 0 {
+		return nil
+	}
+	updates, err := graph.learner.Repairer.Repair(ctx, state.ProjectRoot, topics)
+	if err != nil {
+		return err
+	}
+	for index, file := range state.Result.Files {
+		if content, ok := updates[filepath.ToSlash(filepath.Join("code-learning", file.Path))]; ok {
+			state.Result.Files[index].Content = content
+		}
+	}
+	return graph.learner.Materials.Validate(state.ProjectRoot, state.Result)
 }
 
 // persistLearningNode 先预留主题 ID 并将材料路径改写为 ID-标题目录，再写材料和主题快照。

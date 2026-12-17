@@ -1,4 +1,4 @@
-// Package qwen 为学习规划 agent 和材料生成 agent 提供严格结构化的 Qwen 调用。
+// Package qwen 调用千问模型规划学习主题并生成学习材料。
 package qwen
 
 import (
@@ -11,18 +11,21 @@ import (
 	"strings"
 
 	"code-learning/internal/model"
+
 	"github.com/openai/openai-go/v2"
 	"github.com/openai/openai-go/v2/option"
 	"github.com/openai/openai-go/v2/shared"
 )
 
-// PlanTopics 请求规划 agent 返回新主题计划，并校验结果仍指向已选项目。
-// instructions 与 projectContext 定义本次规划依据；projectPath 必须是绝对路径。
-// 服务必须返回唯一的 plan_learning_topics 调用和符合严格 JSON schema 的参数，否则返回错误；本方法不重试。
+// PlanTopics 请模型生成新主题计划，并检查返回结果是否属于指定项目。
+// instructions 和 projectContext 提供规划依据；projectPath 必须是绝对路径。
+// 模型必须只返回一次 plan_learning_topics 调用，且参数符合 JSON schema，否则函数报错，不会重试。
 func (client *Client) PlanTopics(ctx context.Context, instructions, projectPath, projectContext string) (model.LearningPlan, error) {
+
 	var plan model.LearningPlan
+	// 	动态构建 Schema
 	properties := map[string]any{
-		"project_path":              map[string]any{"type": "string"},
+		"project_path":              map[string]any{"type": "string"}, // 键是 "type"，值是 "string"。它用来告诉 AI 这个字段应该返回字符串。
 		"summary":                   map[string]any{"type": "string"},
 		"skipped_learned_topic_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 		"topics": map[string]any{
@@ -56,9 +59,9 @@ func (client *Client) PlanTopics(ctx context.Context, instructions, projectPath,
 	return plan, nil
 }
 
-// GenerateMaterials 为已检查的主题计划请求材料生成与自审结果。
-// 输入计划和项目上下文一并发送；服务必须返回唯一的 generate_learning_materials 调用、严格 JSON 和匹配的项目路径。
-// 本方法只解析结果，不写文件或登记主题；请求、协议、解析或路径错误均返回给工作流且不重试。
+// GenerateMaterials 将主题计划和项目资料发给模型，请它生成材料并自查结果。
+// 模型必须只返回一次 generate_learning_materials 调用、有效 JSON 和指定项目路径。
+// 本方法只读取和解析结果，不写文件或登记主题。请求、协议、JSON 或路径有问题时返回错误，不重试。
 func (client *Client) GenerateMaterials(ctx context.Context, instructions, projectPath, projectContext string, plan model.LearningPlan) (model.LearningMaterials, error) {
 	var materials model.LearningMaterials
 	planJSON, err := json.Marshal(plan)
@@ -121,9 +124,10 @@ func (client *Client) GenerateMaterials(ctx context.Context, instructions, proje
 	return materials, nil
 }
 
-// callFunction 以指定 schema 向 Qwen 发起一次请求，并返回唯一工具调用的原始 JSON 参数。
-// 请求只包含执行指令、目标绝对路径和项目上下文；模型不得执行命令、写文件或访问数据库。
-// 空输入、请求错误、零个/多个工具调用或工具名不符均失败；API 错误中的活动密钥会被隐藏，且不自动重试。
+// callFunction 按指定 schema 请求模型，并返回唯一工具调用中的 JSON 参数。
+// 请求提供指令、目标绝对路径和项目资料。模型只返回结构化结果，不执行命令、不写文件、不访问数据库。
+// 输入为空、请求失败、工具调用数量不为一或名称不符时返回错误；错误会隐藏当前密钥，且请求不重试。
+
 func (client *Client) callFunction(ctx context.Context, instructions, projectPath, userContent, toolName, description string, properties map[string]any, required []string) (string, error) {
 	if strings.TrimSpace(instructions) == "" || strings.TrimSpace(userContent) == "" {
 		return "", errors.New("Qwen agent 执行指令和项目上下文不能为空")
@@ -133,19 +137,19 @@ func (client *Client) callFunction(ctx context.Context, instructions, projectPat
 	}
 	function := shared.FunctionDefinitionParam{
 		Name:        toolName,
-		Description: openai.String(description),
+		Description: openai.String(description), // openai.String() 将字符串转换成 SDK 所需的参数类型。
 		Parameters: shared.FunctionParameters{
-			"type":                 "object",
-			"properties":           properties,
+			"type":                 "object",   // object 表示返回 JSON 对象。
+			"properties":           properties, // 定义字段和类型。
 			"required":             required,
-			"additionalProperties": false,
+			"additionalProperties": false, // 限制额外字段。
 		},
 	}
 	contract := fmt.Sprintf("\n\n只通过唯一的 %s function tool 返回符合 schema 的 JSON；不要输出普通文本，也不要执行或声称执行 shell、CLI、数据库或文件写入。", toolName)
 	completion, err := client.sdk.Chat.Completions.New(ctx, openai.ChatCompletionNewParams{
 		Messages: []openai.ChatCompletionMessageParamUnion{
-			openai.SystemMessage(instructions + contract),
-			openai.UserMessage(userContent),
+			openai.SystemMessage(instructions + contract), // 系统消息
+			openai.UserMessage(userContent),               // 用户消息
 		},
 		Model:       client.config.selectedModel(),
 		Temperature: openai.Float(client.config.Temperature),
@@ -166,10 +170,11 @@ func (client *Client) callFunction(ctx context.Context, instructions, projectPat
 	return call.Function.Arguments, nil
 }
 
-// decodeFunctionArguments 将工具参数解码到目标结构，并拒绝未知字段及尾随 JSON 内容。
-// JSON 类型或结构不匹配时返回解码错误，避免将部分或含额外字段的模型回复当作有效结果。
+// decodeFunctionArguments 将模型返回的 JSON 写入 destination。
+// 字段未知、格式不符或 JSON 末尾还有其他内容时会报错，避免使用无效结果。
+
 func decodeFunctionArguments(data string, destination any) error {
-	decoder := json.NewDecoder(strings.NewReader(data))
+	decoder := json.NewDecoder(strings.NewReader(data)) // strings.NewReader() 把一个 Go 字符串包装成可以读取的 io.Reader。
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(destination); err != nil {
 		return err

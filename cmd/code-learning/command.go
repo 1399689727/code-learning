@@ -1,4 +1,4 @@
-// 文件功能：定义 Code Learning 命令选项并解析命令行参数。
+// Package main 定义 Code Learning 命令，并检查命令行参数。
 package main
 
 import (
@@ -7,45 +7,44 @@ import (
 	"strings"
 )
 
-// Command 标识命令行请求的应用操作。
+// Command 表示用户要执行的命令。
 type Command string
 
 const (
-	CommandTopics   Command = "topics"
-	CommandHelp     Command = "help"
-	CommandShow     Command = "show"
-	CommandGuide    Command = "guide"
-	CommandExample  Command = "example"
-	CommandSearch   Command = "search"
-	CommandDone     Command = "done"
-	CommandUndo     Command = "undo"
-	CommandAddTopic Command = "topic-add"
-	CommandLearn    Command = "learn"
-	CommandClean    Command = "clean"
-	CommandProjects Command = "projects"
+	CommandTopics            Command = "topics"
+	CommandSetDefaultProject Command = "set-default-project"
+	CommandSetDefaultTopic   Command = "set-default-topic"
+	CommandHelp              Command = "help"
+	CommandShow              Command = "show"
+	CommandExample           Command = "example"
+	CommandFix               Command = "fix"
+	CommandSearch            Command = "search"
+	CommandDone              Command = "done"
+	CommandUndo              Command = "undo"
+	CommandLearn             Command = "learn"
+	CommandClean             Command = "clean"
+	CommandProjects          Command = "projects"
 )
 
-// CommandOptions 保存校验后的命令及其参数。
+// CommandOptions 保存检查通过的命令、参数和选项。
 type CommandOptions struct {
 	Command Command
 	Args    []string
 	All     bool
-	JSON    bool
 	Debug   bool
-	Project string
 }
 
-// UnknownCommandError 表示用户输入了未注册的命令。
+// UnknownCommandError 表示用户输入的命令不存在。
 type UnknownCommandError struct {
 	Name string
 }
 
-// Error 返回未知命令的用户可读错误。
+// Error 返回提示用户命令无效的信息。
 func (err UnknownCommandError) Error() string {
 	return fmt.Sprintf("未知命令 %q", err.Name)
 }
 
-// ParseArgs 解析并校验 Code Learning 命令行参数；args 不包含可执行文件名。
+// ParseArgs 检查 Code Learning 命令行参数。args 不包含程序名。
 func ParseArgs(args []string) (CommandOptions, error) {
 	filtered := make([]string, 0, len(args))
 	debug := false
@@ -61,10 +60,13 @@ func ParseArgs(args []string) (CommandOptions, error) {
 	return options, err
 }
 
-// parseCommandArgs 解析去除全局 --debug 选项后的具体命令及参数。
+// parseCommandArgs 解析已移除全局 --debug 选项的命令和参数。
 func parseCommandArgs(args []string) (CommandOptions, error) {
 	if len(args) == 0 {
 		return CommandOptions{Command: CommandTopics}, nil
+	}
+	if args[0] == "--all" && len(args) == 1 {
+		return CommandOptions{Command: CommandTopics, All: true}, nil
 	}
 
 	name, rest := args[0], args[1:]
@@ -72,20 +74,20 @@ func parseCommandArgs(args []string) (CommandOptions, error) {
 	case "help", "-h", "--help":
 		return CommandOptions{Command: CommandHelp}, nil
 	case "show":
-		if len(rest) != 1 {
-			return CommandOptions{}, errors.New("用法: code-learning show <主题ID>")
+		if len(rest) > 1 {
+			return CommandOptions{}, errors.New("用法: code-learning show [主题ID]")
 		}
 		return CommandOptions{Command: CommandShow, Args: rest}, nil
-	case "guide":
-		if len(rest) != 1 {
-			return CommandOptions{}, errors.New("用法: code-learning guide <项目名或项目ID>")
-		}
-		return CommandOptions{Command: CommandGuide, Args: rest}, nil
 	case "example":
-		if len(rest) != 1 {
-			return CommandOptions{}, errors.New("用法: code-learning example <主题ID>")
+		if len(rest) > 1 {
+			return CommandOptions{}, errors.New("用法: code-learning example [主题ID]")
 		}
 		return CommandOptions{Command: CommandExample, Args: rest}, nil
+	case "fix":
+		if len(rest) > 1 || (len(rest) == 1 && strings.TrimSpace(rest[0]) == "") {
+			return CommandOptions{}, errors.New("用法: code-learning fix [主题ID]")
+		}
+		return CommandOptions{Command: CommandFix, Args: rest}, nil
 	case "search":
 		if len(rest) != 1 {
 			return CommandOptions{}, errors.New("用法: code-learning search <关键词>")
@@ -95,19 +97,14 @@ func parseCommandArgs(args []string) (CommandOptions, error) {
 		}
 		return CommandOptions{Command: CommandSearch, Args: rest}, nil
 	case "done", "undo":
-		if len(rest) != 1 {
-			return CommandOptions{}, fmt.Errorf("用法: code-learning %s <主题ID>", name)
+		if len(rest) > 1 {
+			return CommandOptions{}, fmt.Errorf("用法: code-learning %s [主题ID]", name)
 		}
 		command := CommandDone
 		if name == "undo" {
 			command = CommandUndo
 		}
 		return CommandOptions{Command: command, Args: rest}, nil
-	case "topic":
-		if len(rest) != 2 || rest[0] != "add" || rest[1] != "--json" {
-			return CommandOptions{}, errors.New("用法: code-learning topic add --json < topic-record.json")
-		}
-		return CommandOptions{Command: CommandAddTopic}, nil
 	case "learn":
 		if len(rest) != 1 {
 			return CommandOptions{}, errors.New("用法: code-learning learn <项目绝对路径>")
@@ -122,26 +119,17 @@ func parseCommandArgs(args []string) (CommandOptions, error) {
 		if len(rest) == 0 {
 			return CommandOptions{Command: CommandProjects}, nil
 		}
-		if len(rest) == 1 && rest[0] == "--json" {
-			return CommandOptions{Command: CommandProjects, JSON: true}, nil
+		return CommandOptions{}, errors.New("用法: code-learning projects")
+	case "set-default-project":
+		if len(rest) != 1 || strings.TrimSpace(rest[0]) == "" || strings.HasPrefix(rest[0], "--") {
+			return CommandOptions{}, errors.New("用法: code-learning set-default-project <项目名或项目ID|all>")
 		}
-		return CommandOptions{}, errors.New("用法: code-learning projects [--json]")
-	case "topics":
-		if len(rest) == 0 || strings.TrimSpace(rest[0]) == "" {
-			return CommandOptions{}, errors.New("用法: code-learning topics <项目名或项目ID> [--all] [--json]")
+		return CommandOptions{Command: CommandSetDefaultProject, Args: []string{strings.TrimSpace(rest[0])}}, nil
+	case "set-default-topic":
+		if len(rest) != 1 || strings.TrimSpace(rest[0]) == "" {
+			return CommandOptions{}, errors.New("用法: code-learning set-default-topic <主题ID>")
 		}
-		options := CommandOptions{Command: CommandTopics, Project: strings.TrimSpace(rest[0])}
-		for _, option := range rest[1:] {
-			switch option {
-			case "--all":
-				options.All = true
-			case "--json":
-				options.JSON = true
-			default:
-				return CommandOptions{}, fmt.Errorf("未知 topics 选项 %q；用法: code-learning topics <项目名或项目ID> [--all] [--json]", option)
-			}
-		}
-		return options, nil
+		return CommandOptions{Command: CommandSetDefaultTopic, Args: []string{strings.TrimSpace(rest[0])}}, nil
 	default:
 		return CommandOptions{}, UnknownCommandError{Name: name}
 	}

@@ -3,12 +3,14 @@ package app
 
 import (
 	"fmt"
-	"go.uber.org/zap"
 	"time"
+
+	"go.uber.org/zap"
 )
 
 // beginDebugOperation 记录应用阶段的 DEBUG 开始事件；未注入 logger 时只提供计时结果。
 func beginDebugOperation(logger *zap.SugaredLogger, operation string, fields ...any) time.Time {
+	// fields ...any	可传入任意数量的日志字段
 	if logger != nil {
 		logger.Debugw(operation+".started", fields...)
 	}

@@ -46,8 +46,6 @@ type LearningCatalog interface {
 	ListAllByProject(projectName string) ([]model.Topic, error)
 	// ReserveTopicIDs 为即将写入的主题预留稳定编号；失败后的编号允许留空。
 	ReserveTopicIDs(projectName string, count int) ([]string, error)
-	// AddTopic 校验并保存主题。
-	AddTopic(topic model.Topic) (model.Topic, error)
 	// AddTopicWithMaterials 在一个事务中保存主题及其生成材料快照。
 	AddTopicWithMaterials(topic model.Topic, materials []model.LearningMaterialSnapshot) (model.Topic, error)
 }

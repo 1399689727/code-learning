@@ -20,12 +20,12 @@
 
 ## Go 包职责
 
-- `cmd/qwen-ping`：处理 Qwen 连通性检查的参数、依赖组装和最终错误。
+
 - `cmd/code-learning`：作为 CLI 组合根，解析和校验命令行参数、分派命令、呈现终端输入输出、组装具体适配器并调用应用用例。避免为单个 CLI 程序额外创建 `internal/cli` 转发层。
-- `internal/app`：编排 learn、clean 和按类别读取学习材料等应用用例；learn 通过有类型状态和静态节点图协调主题规划、材料生成、自审校验与持久化。应用端口由使用方定义，适配器由 cmd 入口组装后注入。应用层不负责 CLI 参数解析或终端输出。
+- `internal/app`：编排 learn、clean 和按类别读取学习材料等应用用例；learn 通过有类型状态和 tRPC-Agent-Go 的静态 Graph 协调主题规划、材料生成、自审校验与持久化。应用端口由使用方定义，适配器由 cmd 入口组装后注入。应用层不负责 CLI 参数解析或终端输出。
 - `internal/app/ports`：声明应用用例消费的最小存储、主题规划 agent、材料生成 agent 和本地文件能力接口。
 - `internal/adapters/sqlite`：SQLite schema、查询和事务，实现 app 声明的存储端口。
-- `internal/adapters/qwen`：加载本地私密配置并调用 Token Plan OpenAI 兼容端点，实现主题规划和材料生成两个学习 agent 端口。
+- `internal/adapters/qwen`：加载本地私密配置并调用 Token Plan OpenAI 兼容端点，实现主题规划、材料生成和按需修复 Go 示例的结构化模型请求。
 - `internal/adapters/localfs`：实现 clean 和学习材料读取用例使用的本地文件系统端口。
 - `internal/adapters/projectcontext`：识别项目语言并收集有预算限制的项目上下文。
 - `internal/adapters/learningmaterials`：校验模型生成的引用并安全写入学习材料。
@@ -38,5 +38,4 @@
 
 `clean` 的路径校验、文件隔离和数据库删除由应用用例协调；主题与项目记录仍由 SQLite adapter 在同一事务中删除。清理只作用于目标项目的 `code-learning/` 目录，不跟随目录内符号链接。
 
-CLI 的数据契约见 [topic-record.v2.json](topic-record.v2.json)。每个输入只包含一个 `origin_project`；Go 结构体负责解析和必填校验，SQLite 通过主题的单个项目外键持久化归属。
-
+Learn 通过应用存储端口登记主题和材料快照。SQLite 通过主题的单个项目外键持久化归属。

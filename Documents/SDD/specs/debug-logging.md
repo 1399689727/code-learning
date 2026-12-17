@@ -8,7 +8,7 @@
 
 ## 适用入口与开关
 
-- `cmd/code-learning` 的所有命令及 `cmd/qwen-ping` 都支持默认关闭的全局布尔选项 `--debug`。
+- `cmd/code-learning` 的所有命令支持默认关闭的全局布尔选项 `--debug`。
 - `--debug` 可出现在命令、子命令和位置参数前后，例如 `code-learning learn /项目/绝对路径 --debug`。
 - Logger 默认级别为 INFO，但 CLI 成功路径不产生 INFO 日志，避免终端把日志和用户结果混在一起。所有命令的最终失败由命令边界使用 ERROR 记录一次。`--debug` 将阈值降为 DEBUG，增加命令及核心流程的阶段、分支和耗时信息。Zap console 日志写入标准错误，不影响 JSON 或其他标准输出，也不写入文件。
 - 命令入口通过 `internal/platform/logging` 创建预置 logger 并显式注入应用用例；应用与 adapter 不读取可变全局 logger。
@@ -33,8 +33,7 @@
 
 - `clean` 记录路径预检是否匹配、目录隔离/恢复、SQLite 提交、隔离目录清除的结果、耗时、删除数量及是否留下残留；不记录完整项目路径。
 - `guide` 按项目名称或 ID 从 SQLite 加载项目主题和指南快照并拼装输出；`example` 按主题 ID 读取示例快照，旧主题没有快照时回退本地文件。两者在 DEBUG 记录目标类别、查询结果、读取耗时和失败阶段，不记录材料正文。
-- 裸命令列待学习主题；`topics <名称或ID>` 默认列待学习主题，`--all` 包含全部状态。成功命令都不输出 INFO；`done`、`undo`、`topic add` 等写操作结果由命令正文呈现。均不记录主题标题、备注或 JSON 正文。
-- `qwen-ping` 使用 `qwen.ping.*` 事件名记录配置加载、请求开始/结束、耗时和失败；成功回复已写入 stdout，因此不额外输出 INFO。不得记录凭据、完整端点配置或回复正文。
+- 裸命令按默认项目列待学习主题，`--all` 包含全部状态。成功命令都不输出 INFO；`done`、`undo` 等写操作结果由命令正文呈现。均不记录主题标题、备注或 JSON 正文。
 
 ## 日志字段与安全边界
 
@@ -49,14 +48,14 @@
 1. 两个 CLI 均能在命令前后解析 `--debug`；帮助文本说明该选项。
 2. 默认模式所有成功命令均不记录 INFO，对最终失败记录 ERROR；默认不记录 DEBUG。`--debug` 额外输出诊断信息。所有日志只写标准错误，标准输出内容和退出状态保持规格定义。
 3. Learn 日志覆盖项目解析、上下文收集、模型阶段、空计划分支、结果校验、文件/主题持久化及部分失败。
-4. clean、guide、example、CRUD 和 qwen-ping 在规格列出的边界提供操作结果与耗时诊断。
+4. clean、guide、example 和 CRUD 在规格列出的边界提供操作结果与耗时诊断。
 5. 日志不含凭据、请求/响应正文、源码/材料正文或未脱敏的完整项目路径。
 6. Zap logger 由 `internal/platform/logging` 统一配置，命令入口创建并显式注入；两个 CLI 使用统一的事件命名和字段约定，无可变全局日志开关。
 7. 同一最终失败只产生一条 ERROR；内部阶段失败诊断限于 DEBUG，不重复记录错误正文。
 
 ## 实现入口
 
-- CLI 参数与命令边界：`cmd/code-learning/command.go`、`cmd/code-learning/commands.go`、`cmd/qwen-ping/main.go`。
+- CLI 参数与命令边界：`cmd/code-learning/command.go`、`cmd/code-learning/commands.go`。
 - 日志初始化与终端格式：`internal/platform/logging/logging.go`。
 - 依赖组装：`cmd/code-learning/dependencies.go`。
 - Learn 流程：`internal/app/learn.go`、`internal/app/learning_graph.go`、`internal/adapters/projectcontext/context.go`。

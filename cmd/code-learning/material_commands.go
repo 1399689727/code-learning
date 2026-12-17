@@ -1,4 +1,4 @@
-// Package main 呈现学习指南和示例代码读取命令的结果。
+// Package main 读取并显示主题的学习指南和示例代码。
 package main
 
 import (
@@ -9,7 +9,7 @@ import (
 	"code-learning/internal/app"
 )
 
-// runMaterialCommand 读取并输出主题指定类别的文件名和完整内容。
+// runMaterialCommand 读取指定主题的一类材料，并输出文件名和正文。
 func runMaterialCommand(args []string, group app.MaterialGroup, stdout io.Writer, dependencies dependencies) error {
 	commandName, emptyMessage := materialCommandMessages(group)
 	if len(args) != 1 {
@@ -23,6 +23,11 @@ func runMaterialCommand(args []string, group app.MaterialGroup, stdout io.Writer
 		_, err := fmt.Fprintln(stdout, emptyMessage)
 		return err
 	}
+	return writeMaterials(stdout, materials)
+}
+
+// writeMaterials 按保存顺序输出材料路径和完整正文。
+func writeMaterials(stdout io.Writer, materials []app.LearningMaterial) error {
 	for index, material := range materials {
 		if index > 0 {
 			if _, err := fmt.Fprintln(stdout); err != nil {
@@ -44,7 +49,7 @@ func runMaterialCommand(args []string, group app.MaterialGroup, stdout io.Writer
 	return nil
 }
 
-// materialCommandMessages 返回材料类别对应的命令名和空列表提示。
+// materialCommandMessages 返回材料类别对应的命令名称和无材料提示。
 func materialCommandMessages(group app.MaterialGroup) (string, string) {
 	switch group {
 	case app.MaterialGroupGuide:

@@ -1,4 +1,4 @@
-// Package qwen 包含配置校验和聊天 HTTP 协议行为的测试。
+// Package qwen 测试千问配置检查和聊天请求处理。
 package qwen
 
 import (
@@ -10,67 +10,26 @@ import (
 	"time"
 )
 
-// roundTripFunc 将普通函数适配为 HTTP transport，便于测试拦截请求并构造响应。
+// roundTripFunc 让测试函数可以接收 HTTP 请求并返回模拟响应。
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
-// RoundTrip 执行测试提供的请求处理函数，以满足 http.RoundTripper 接口。
+// RoundTrip 调用测试提供的函数，满足 http.RoundTripper 接口要求。
 func (function roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
 	return function(request)
 }
 
-// testConfig 返回只供测试使用的有效配置和非真实密钥。
+// testConfig 返回有效的测试配置和虚构密钥。
 func testConfig() Config {
 	return Config{
-		BaseURL:       tokenPlanBaseURL,
-		Model:         "qwen3.8-flash",
+		BaseURL:       "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+		DeepModel:     "qwen3.8-flash",
 		ActiveKey:     "test",
 		APIKeys:       map[string]string{"test": "test-token-secret"},
 		TimeoutSecond: 5,
 	}
 }
 
-// TestChatUsesTokenPlanChatCompletionsAndParsesReply 验证请求地址、认证头、JSON 载荷和回复解析。
-//
-// 测试使用内存 transport，不连接真实服务；任一协议字段不符都会立即使测试失败。
-func TestChatUsesTokenPlanChatCompletionsAndParsesReply(t *testing.T) {
-	config := testConfig()
-	client := newClient(config, &http.Client{Timeout: 5 * time.Second, Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
-		if request.Method != http.MethodPost {
-			t.Fatalf("method = %q, want POST", request.Method)
-		}
-		if request.URL.String() != tokenPlanBaseURL+"/chat/completions" {
-			t.Fatalf("URL = %q, want Token Plan chat completions endpoint", request.URL.String())
-		}
-		if request.Header.Get("Authorization") != "Bearer test-token-secret" {
-			t.Fatalf("authorization header not set from active key")
-		}
-		if request.Header.Get("Content-Type") != "application/json" {
-			t.Fatalf("content type = %q", request.Header.Get("Content-Type"))
-		}
-		body, err := io.ReadAll(request.Body)
-		if err != nil {
-			t.Fatalf("read request body: %v", err)
-		}
-		if !strings.Contains(string(body), `"model":"qwen3.8-flash"`) || !strings.Contains(string(body), `"content":"只回复 OK"`) {
-			t.Fatalf("request body missing model or prompt: %s", body)
-		}
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": []string{"application/json"}},
-			Body:       io.NopCloser(strings.NewReader(`{"choices":[{"message":{"role":"assistant","content":"OK"}}]}`)),
-		}, nil
-	})})
-
-	reply, err := client.Chat(context.Background(), []Message{{Role: "user", Content: "只回复 OK"}})
-	if err != nil {
-		t.Fatalf("Chat() error = %v", err)
-	}
-	if reply != "OK" {
-		t.Fatalf("Chat() = %q, want OK", reply)
-	}
-}
-
-// TestLearningAgentsUseTwoStructuredCalls 验证 planner 与 material agent 分别使用唯一的结构化 function call。
+// TestLearningAgentsUseTwoStructuredCalls 检查规划和材料生成各自只发起一次结构化工具调用。
 func TestLearningAgentsUseTwoStructuredCalls(t *testing.T) {
 	config := testConfig()
 	responses := []string{
@@ -79,6 +38,12 @@ func TestLearningAgentsUseTwoStructuredCalls(t *testing.T) {
 	}
 	call := 0
 	client := newClient(config, &http.Client{Timeout: 5 * time.Second, Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Method != http.MethodPost || request.URL.String() != config.BaseURL+"/chat/completions" {
+			t.Fatalf("unexpected request: %s %s", request.Method, request.URL)
+		}
+		if request.Header.Get("Authorization") != "Bearer "+config.APIKeys[config.ActiveKey] {
+			t.Fatal("request missing configured authorization")
+		}
 		call++
 		body, err := io.ReadAll(request.Body)
 		if err != nil {
@@ -122,10 +87,10 @@ func TestLearningAgentsUseTwoStructuredCalls(t *testing.T) {
 	}
 }
 
-// TestChatRedactsKeyFromAPIError 确认服务端错误包含密钥时客户端会先将其脱敏。
+// TestFunctionRedactsKeyFromAPIError 检查客户端会从服务端错误中隐藏密钥。
 //
-// 模拟 401 响应并检查最终错误保留 HTTP 状态信息，同时不泄露配置中的密钥文本。
-func TestChatRedactsKeyFromAPIError(t *testing.T) {
+// 测试模拟 401 响应；返回错误应保留 HTTP 状态，但不能包含配置中的密钥。
+func TestFunctionRedactsKeyFromAPIError(t *testing.T) {
 	config := testConfig()
 	client := newClient(config, &http.Client{Timeout: 5 * time.Second, Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{
@@ -137,9 +102,9 @@ func TestChatRedactsKeyFromAPIError(t *testing.T) {
 		}, nil
 	})})
 
-	_, err := client.Chat(context.Background(), []Message{{Role: "user", Content: "hello"}})
+	_, err := client.PlanTopics(context.Background(), "planning instructions", "/tmp/project", "project context")
 	if err == nil {
-		t.Fatal("Chat() error = nil, want HTTP error")
+		t.Fatal("PlanTopics() error = nil, want HTTP error")
 	}
 	if strings.Contains(err.Error(), "test-token-secret") {
 		t.Fatalf("error exposes API key: %v", err)
@@ -149,9 +114,9 @@ func TestChatRedactsKeyFromAPIError(t *testing.T) {
 	}
 }
 
-// TestConfigRejectsNonTokenPlanEndpoint 确认配置不能把活动密钥发往其他兼容 API 主机。
+// TestConfigRejectsNonTokenPlanEndpoint 检查配置会拒绝非 Token Plan 服务地址。
 //
-// 测试将有效配置的端点替换为非 Token Plan 地址，并要求 validate 返回错误。
+// 测试把有效配置的服务地址换成其他主机，并确认 validate 返回错误。
 func TestConfigRejectsNonTokenPlanEndpoint(t *testing.T) {
 	config := testConfig()
 	config.BaseURL = "https://dashscope.aliyuncs.com/compatible-mode/v1"

@@ -4,16 +4,20 @@
 
 ## 文档职责
 
+
+
 - [constitution.md](constitution.md)：本项目的稳定原则，包括 SQLite 权威数据源与项目本地生成副本的边界。
 - [specs/system-baseline.md](specs/system-baseline.md)：当前用户可观察行为和验收条件。
 - [specs/clean.md](specs/clean.md)：项目清理命令的规格、路径边界和失败语义。
-- [specs/detail.md](specs/detail.md)：项目介绍 `guide` 和主题示例 `example` 的读取规格与路径边界。
+- [specs/detail.md](specs/detail.md)：主题详情与示例 `example` 的读取规格及路径边界。
+- [specs/fix.md](specs/fix.md)：Go 示例编译检查和修复规格。
+- [fix-implementation.md](fix-implementation.md)：Fix 实现涉及的文件、行号和关键代码。
+- [learn-implementation.md](learn-implementation.md)：Learn 实现涉及的文件、行号和关键代码。
 - [specs/learning-workflow.md](specs/learning-workflow.md)：learn 的端到端行为、Agent + Graph 阶段、数据边界、失败副作用和验收规格。
 - [specs/debug-logging.md](specs/debug-logging.md)：成功命令静默策略、最终失败 ERROR、`--debug` 诊断日志与敏感数据边界。
 - [list-flow.md](list-flow.md)：默认主题列表、项目表格及主题过滤从参数解析、SQLite 查询到终端输出的当前逻辑。
 - [architecture.md](architecture.md)：当前代码结构及依赖边界。
 - [design.md](design.md)：当前入口组装、关键运行路径和技术选择。
-- [topic-record.v2.json](topic-record.v2.json)：CLI 的单项目主题写入格式。
 - [tasks.md](tasks.md)：当前未解决的问题和后续工作。
 - [项目 README](../../README.md)：环境、构建入口和资料索引。
 

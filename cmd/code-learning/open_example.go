@@ -1,4 +1,4 @@
-// Package main 检查主题材料路径，并生成终端可点击的文件链接。
+// 文件功能：解析主题材料的实际路径，检查项目归属并生成文件链接。
 package main
 
 import (
@@ -66,6 +66,7 @@ func resolveLearningFilePaths(projectPath string, references []string, kind stri
 	paths := make([]string, 0, len(references))
 	for _, reference := range references {
 		value := strings.TrimSpace(reference)
+		// 兼容历史记录中路径两端的 Markdown 反引号。
 		if len(value) >= 2 && value[0] == 0x60 && value[len(value)-1] == 0x60 {
 			value = value[1 : len(value)-1]
 		}
@@ -77,6 +78,7 @@ func resolveLearningFilePaths(projectPath string, references []string, kind stri
 			path = filepath.Join(root, filepath.FromSlash(path))
 		}
 		path = filepath.Clean(path)
+		// 解析符号链接后检查实际位置，防止链接指向项目外的文件。
 		resolved, err := filepath.EvalSymlinks(path)
 		if err != nil {
 			return nil, fmt.Errorf("%s文件不可用 %s: %w", kind, path, err)

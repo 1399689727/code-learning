@@ -1,4 +1,4 @@
-// Package app 编排 Code Learning 的跨步骤应用用例。
+// Package app 提供项目清理、学习材料读取和项目指南生成能力。
 package app
 
 import (
@@ -29,8 +29,9 @@ type CleanResult struct {
 
 // CleanProject 校验项目登记、隔离学习目录并事务删除该项目及其主题。
 // 数据库删除失败时恢复隔离目录；数据库已提交但文件清理失败时返回残留路径。
+// 先只读核对项目，再隔离学习目录并删除数据库记录。数据库删除失败时尝试恢复目录；数据库已删除而目录删除失败时返回残留路径。
 func (cleaner Cleaner) CleanProject(databasePath, projectPath string) (result CleanResult, returnErr error) {
-	started := beginDebugOperation(cleaner.Logger, "clean.project", "path_kind", "absolute_path")
+	started := BeginDebugOperation(cleaner.Logger, "clean.project", "path_kind", "absolute_path")
 	defer func() {
 		if cleaner.Logger != nil {
 			outcome := "success"
@@ -60,6 +61,7 @@ func (cleaner Cleaner) CleanProject(databasePath, projectPath string) (result Cl
 		}
 		return result, fmt.Errorf("检查中央数据库失败: %w", err)
 	}
+	// 先只读核对项目归属，避免对未登记路径创建数据库或执行删除。
 	readStore, err := cleaner.Stores.OpenReadOnly(databasePath)
 	if err != nil {
 		return result, err
@@ -123,6 +125,7 @@ func (cleaner Cleaner) CleanProject(databasePath, projectPath string) (result Cl
 			cleaner.Logger.Debugw("clean.database.close_failed", "error_type", fmt.Sprintf("%T", closeErr))
 		}
 	}()
+	// 先将学习目录移到同一项目下的临时目录。数据库删除失败时尝试改名恢复。
 	stagingDir := ""
 	stagedLearningDir := ""
 	if hasLearningDir {
@@ -131,43 +134,44 @@ func (cleaner Cleaner) CleanProject(databasePath, projectPath string) (result Cl
 			return result, fmt.Errorf("创建项目清理隔离目录失败: %w", err)
 		}
 		stagedLearningDir = filepath.Join(stagingDir, "code-learning")
-		stageStarted := beginDebugOperation(cleaner.Logger, "clean.directory.quarantine")
+		stageStarted := BeginDebugOperation(cleaner.Logger, "clean.directory.quarantine")
 		if err := cleaner.Files.Rename(learningDir, stagedLearningDir); err != nil {
-			finishDebugOperation(cleaner.Logger, "clean.directory.quarantine", stageStarted, err)
+			FinishDebugOperation(cleaner.Logger, "clean.directory.quarantine", stageStarted, err)
 			if cleanupErr := cleaner.Files.RemoveAll(stagingDir); cleanupErr != nil {
 				return result, fmt.Errorf("隔离项目学习目录失败: %w；临时目录清理失败: %s: %v", err, stagingDir, cleanupErr)
 			}
 			return result, fmt.Errorf("隔离项目学习目录失败: %w", err)
 		}
-		finishDebugOperation(cleaner.Logger, "clean.directory.quarantine", stageStarted, nil)
+		FinishDebugOperation(cleaner.Logger, "clean.directory.quarantine", stageStarted, nil)
 	}
-	deleteStarted := beginDebugOperation(cleaner.Logger, "clean.database.delete_project")
+	deleteStarted := BeginDebugOperation(cleaner.Logger, "clean.database.delete_project")
+	// 数据库删除成功后才清除隔离目录。清除失败时通过 ResiduePath 报告残留位置。
 	result.DeletedTopics, err = store.DeleteProject(selectedName)
 	if err != nil {
-		finishDebugOperation(cleaner.Logger, "clean.database.delete_project", deleteStarted, err)
+		FinishDebugOperation(cleaner.Logger, "clean.database.delete_project", deleteStarted, err)
 		if hasLearningDir {
-			restoreStarted := beginDebugOperation(cleaner.Logger, "clean.directory.restore")
+			restoreStarted := BeginDebugOperation(cleaner.Logger, "clean.directory.restore")
 			if restoreErr := cleaner.Files.Rename(stagedLearningDir, learningDir); restoreErr != nil {
-				finishDebugOperation(cleaner.Logger, "clean.directory.restore", restoreStarted, restoreErr)
+				FinishDebugOperation(cleaner.Logger, "clean.directory.restore", restoreStarted, restoreErr)
 				return result, fmt.Errorf("项目数据库清理失败: %w；学习目录恢复失败，残留路径 %s: %v", err, stagedLearningDir, restoreErr)
 			}
-			finishDebugOperation(cleaner.Logger, "clean.directory.restore", restoreStarted, nil)
+			FinishDebugOperation(cleaner.Logger, "clean.directory.restore", restoreStarted, nil)
 			if cleanupErr := cleaner.Files.Remove(stagingDir); cleanupErr != nil {
 				return result, fmt.Errorf("项目数据库清理失败且学习目录已恢复: %w；空隔离目录清理失败 %s: %v", err, stagingDir, cleanupErr)
 			}
 		}
 		return result, err
 	}
-	finishDebugOperation(cleaner.Logger, "clean.database.delete_project", deleteStarted, nil, "deleted_topic_count", result.DeletedTopics)
+	FinishDebugOperation(cleaner.Logger, "clean.database.delete_project", deleteStarted, nil, "deleted_topic_count", result.DeletedTopics)
 	result.LearningDirRemoved = hasLearningDir
 	if hasLearningDir {
 		removeStarted := time.Now()
 		if err := cleaner.Files.RemoveAll(stagingDir); err != nil {
 			result.ResiduePath = stagedLearningDir
-			finishDebugOperation(cleaner.Logger, "clean.directory.remove_quarantine", removeStarted, err, "residue_present", true)
+			FinishDebugOperation(cleaner.Logger, "clean.directory.remove_quarantine", removeStarted, err, "residue_present", true)
 			return result, fmt.Errorf("数据库清理已完成，但删除隔离目录失败: %w", err)
 		}
-		finishDebugOperation(cleaner.Logger, "clean.directory.remove_quarantine", removeStarted, nil, "residue_present", false)
+		FinishDebugOperation(cleaner.Logger, "clean.directory.remove_quarantine", removeStarted, nil, "residue_present", false)
 	}
 	return result, nil
 }

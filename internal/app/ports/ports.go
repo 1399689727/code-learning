@@ -1,4 +1,4 @@
-// Package ports 声明应用用例消费的外部能力接口。
+// 文件功能：声明学习、清理和材料读取需要的存储与文件能力。
 package ports
 
 import (

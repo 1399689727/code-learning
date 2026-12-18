@@ -1,5 +1,7 @@
 # 系统架构
 
+包结构、文件用途和结果去向见 [项目结构](project-layout.md)。本文件维护系统数据边界、依赖方向和关键技术决策。
+
 ## 数据边界
 
 - SQLite 是项目、主题和生成材料快照的唯一运行时数据源。中央数据库文件为 `<数据目录>/code-learning.db`：数据目录由 `CODE_LEARNING_HOME` 指定；未设置时为用户主目录下的 `code-learning/`。数据库不放在被学习的目标项目目录中。
@@ -16,17 +18,20 @@
 - 每个主题只通过 `topics.project_id` 指向一个项目；一个项目可以包含多个主题。
 - 新数据库使用 `topics.project_id` 保存唯一所属项目；打开旧数据库时将 `origin_project_id` 原位重命名为 `project_id`。
 
-具体 ID 类型、字段约束、索引和删除策略在实现设计中细化；避免将路径或备注等文本字段丢失。
+具体 ID 类型、字段约束、索引和删除策略由 SQLite adapter 维护；路径和备注等文本字段须完整保存。
 
 ## Go 包职责
 
 
 - `cmd/code-learning`：作为 CLI 组合根，解析和校验命令行参数、分派命令、呈现终端输入输出、组装具体适配器并调用应用用例。避免为单个 CLI 程序额外创建 `internal/cli` 转发层。
-- `internal/app`：编排 learn、clean 和按类别读取学习材料等应用用例；learn 通过有类型状态和 tRPC-Agent-Go 的静态 Graph 协调主题规划、材料生成、自审校验与持久化。应用端口由使用方定义，适配器由 cmd 入口组装后注入。应用层不负责 CLI 参数解析或终端输出。
+- `internal/app`：保留 clean、材料读取、项目指南拼装和共享阶段日志。
+- `internal/app/learn`：以有类型状态和 tRPC-Agent-Go 的静态 Graph 编排主题规划、材料生成、审查与持久化。
+- `internal/app/fix`：读取现有主题的示例并保存修复结果。
+- `internal/app/coderepair`：供 learn 和 fix 共用的 Go 示例编译、模型修复及复检能力。应用端口由使用方定义，适配器由 cmd 入口组装后注入。应用层不负责 CLI 参数解析或终端输出。
 - `internal/app/ports`：声明应用用例消费的最小存储、主题规划 agent、材料生成 agent 和本地文件能力接口。
 - `internal/adapters/sqlite`：SQLite schema、查询和事务，实现 app 声明的存储端口。
 - `internal/adapters/qwen`：加载本地私密配置并调用 Token Plan OpenAI 兼容端点，实现主题规划、材料生成和按需修复 Go 示例的结构化模型请求。
-- `internal/adapters/localfs`：实现 clean 和学习材料读取用例使用的本地文件系统端口。
+- `internal/adapters/localfs`：实现 clean 使用的本地文件系统端口。
 - `internal/adapters/projectcontext`：识别项目语言并收集有预算限制的项目上下文。
 - `internal/adapters/learningmaterials`：校验模型生成的引用并安全写入学习材料。
 - `internal/model`：命令入口、用例和适配器共享的主题与项目数据结构。
@@ -39,3 +44,13 @@
 `clean` 的路径校验、文件隔离和数据库删除由应用用例协调；主题与项目记录仍由 SQLite adapter 在同一事务中删除。清理只作用于目标项目的 `code-learning/` 目录，不跟随目录内符号链接。
 
 Learn 通过应用存储端口登记主题和材料快照。SQLite 通过主题的单个项目外键持久化归属。
+
+## 关键技术选择
+
+- Go 兼容版本和依赖版本以 `go.mod`、`go.sum` 为准。Graph 使用 tRPC-Agent-Go 的静态图和条件路由，节点串行执行；模型请求由 Qwen adapter 发起。
+- SQLite 使用纯 Go 驱动，首次打开时创建缺失的表。旧表仅执行必要的字段迁移，不扫描项目目录回填材料。
+- 中央数据目录优先使用 `CODE_LEARNING_HOME`，默认使用用户主目录下的 `code-learning/`。Qwen 私密配置位于该目录的 `config/qwen.local.json`。
+- 默认项目和默认主题保存在 SQLite 的 `cli_settings` 中。删除项目时在同一事务内清理相关默认设置。
+- Go 示例在目标项目内的临时包中编译，以保留模块和 `internal` 导入边界；不运行示例或测试。检查完成后删除临时目录。
+- Zap logger 由 `internal/platform/logging` 配置，在 CLI 组合根创建并显式注入。使用 console encoder 写入 stderr，不写日志文件。
+- 事件名使用小写点分形式，字段按需使用 `command`、`operation`、`stage`、`duration`、`outcome`、`error_type`、`count`。日志级别和安全边界遵循[用户级 Logging standard](/Users/wecash/.codex/standards/Logging%20standard.md)。

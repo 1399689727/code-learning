@@ -1,4 +1,4 @@
-// Package main 定义 Code Learning 命令，并检查命令行参数。
+// 文件功能：解析命令名称和选项，将校验后的参数交给命令处理函数。
 package main
 
 import (

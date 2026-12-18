@@ -1,4 +1,4 @@
-// Package qwen 调用千问模型规划学习主题并生成学习材料。
+// 文件功能：构建结构化请求，让千问返回主题计划和学习材料，并解析结果。
 package qwen
 
 import (
@@ -24,6 +24,7 @@ func (client *Client) PlanTopics(ctx context.Context, instructions, projectPath,
 
 	var plan model.LearningPlan
 	// 	动态构建 Schema
+	// 这里构建 JSON Schema。type 定义值的类型，items 定义数组元素，required 列出对象必填字段。
 	properties := map[string]any{
 		"project_path":              map[string]any{"type": "string"}, // 键是 "type"，值是 "string"。它用来告诉 AI 这个字段应该返回字符串。
 		"summary":                   map[string]any{"type": "string"},
@@ -45,6 +46,7 @@ func (client *Client) PlanTopics(ctx context.Context, instructions, projectPath,
 			},
 		},
 	}
+	// 将路径与收集到的项目上下文合并，供模型选择有源码依据的主题。
 	userContent := "目标项目绝对路径：" + projectPath + "\n\n项目上下文：\n" + projectContext
 	arguments, err := client.callFunction(ctx, instructions, projectPath, userContent, "plan_learning_topics", "规划新主题并分类相关中央目录主题", properties, []string{"project_path", "summary", "topics", "skipped_learned_topic_ids"})
 	if err != nil {
@@ -64,6 +66,7 @@ func (client *Client) PlanTopics(ctx context.Context, instructions, projectPath,
 // 本方法只读取和解析结果，不写文件或登记主题。请求、协议、JSON 或路径有问题时返回错误，不重试。
 func (client *Client) GenerateMaterials(ctx context.Context, instructions, projectPath, projectContext string, plan model.LearningPlan) (model.LearningMaterials, error) {
 	var materials model.LearningMaterials
+	// 将已校验计划编码为 JSON，材料生成请求会引用同一批主题标题和参考 ID。
 	planJSON, err := json.Marshal(plan)
 	if err != nil {
 		return materials, fmt.Errorf("编码主题计划失败: %w", err)
@@ -128,6 +131,7 @@ func (client *Client) GenerateMaterials(ctx context.Context, instructions, proje
 // 请求提供指令、目标绝对路径和项目资料。模型只返回结构化结果，不执行命令、不写文件、不访问数据库。
 // 输入为空、请求失败、工具调用数量不为一或名称不符时返回错误；错误会隐藏当前密钥，且请求不重试。
 
+// 将 Schema 作为工具定义发送给模型，要求调用指定工具。检查返回的工具名称后交出 JSON 参数，由调用方解析并校验。
 func (client *Client) callFunction(ctx context.Context, instructions, projectPath, userContent, toolName, description string, properties map[string]any, required []string) (string, error) {
 	if strings.TrimSpace(instructions) == "" || strings.TrimSpace(userContent) == "" {
 		return "", errors.New("Qwen agent 执行指令和项目上下文不能为空")
@@ -135,6 +139,7 @@ func (client *Client) callFunction(ctx context.Context, instructions, projectPat
 	if !filepath.IsAbs(projectPath) {
 		return "", errors.New("Qwen agent 输入必须是项目绝对路径")
 	}
+	// 将字段定义包装为 JSON Schema，供模型通过工具调用参数返回结构化结果。
 	function := shared.FunctionDefinitionParam{
 		Name:        toolName,
 		Description: openai.String(description), // openai.String() 将字符串转换成 SDK 所需的参数类型。
@@ -146,6 +151,7 @@ func (client *Client) callFunction(ctx context.Context, instructions, projectPat
 		},
 	}
 	contract := fmt.Sprintf("\n\n只通过唯一的 %s function tool 返回符合 schema 的 JSON；不要输出普通文本，也不要执行或声称执行 shell、CLI、数据库或文件写入。", toolName)
+	// 指定唯一工具名称和模型参数。工具调用的 arguments 保存 JSON 字符串，后续由调用方解析。
 	completion, err := client.sdk.Chat.Completions.New(ctx, openai.ChatCompletionNewParams{
 		Messages: []openai.ChatCompletionMessageParamUnion{
 			openai.SystemMessage(instructions + contract), // 系统消息
@@ -160,6 +166,7 @@ func (client *Client) callFunction(ctx context.Context, instructions, projectPat
 		message := strings.ReplaceAll(err.Error(), client.config.APIKeys[client.config.ActiveKey], "[已隐藏]")
 		return "", fmt.Errorf("请求千问 agent %s 失败: %s", toolName, message)
 	}
+	// 先核对调用数量和名称，再取参数，避免把普通回复或其他工具结果当作计划。
 	if len(completion.Choices) == 0 || len(completion.Choices[0].Message.ToolCalls) != 1 {
 		return "", fmt.Errorf("千问 agent %s 未返回唯一 function tool 调用", toolName)
 	}
@@ -173,7 +180,9 @@ func (client *Client) callFunction(ctx context.Context, instructions, projectPat
 // decodeFunctionArguments 将模型返回的 JSON 写入 destination。
 // 字段未知、格式不符或 JSON 末尾还有其他内容时会报错，避免使用无效结果。
 
+// 第一次解码读取对象，第二次应得到 io.EOF。未知字段或尾随内容会导致解析失败。
 func decodeFunctionArguments(data string, destination any) error {
+	// 先解码到目标结构体并拒绝未知字段，再读一次确认已到末尾，防止接受多个 JSON 值。
 	decoder := json.NewDecoder(strings.NewReader(data)) // strings.NewReader() 把一个 Go 字符串包装成可以读取的 io.Reader。
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(destination); err != nil {

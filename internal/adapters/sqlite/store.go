@@ -1,4 +1,4 @@
-// Package sqlite 使用 SQLite 保存项目、主题和学习材料。
+// Package sqlite 使用 SQLite 保存和查询项目、主题与材料快照。
 //
 // 每个主题只属于一个项目；主题中的路径列表以 JSON 文本保存。
 // Store 负责打开数据库、创建表、查询数据和更新状态。SQL 写入使用绑定参数传值。
@@ -45,6 +45,7 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("打开 SQLite 数据库失败: %w", err)
 	}
+	// SQLite 外键开关按连接生效。限制连接池大小后在当前连接开启检查。
 	db.SetMaxOpenConns(1)
 	// sqlite：开启外键约束检查
 	if _, err := db.Exec(`PRAGMA foreign_keys = ON`); err != nil {
@@ -248,6 +249,7 @@ func (s *Store) AddTopicWithMaterials(topic model.Topic, materials []model.Learn
 
 // ReserveTopicIDs 临时插入并删除主题行，让 SQLite 预留一组后续可用的编号。
 // 如果之后的学习流程失败，编号会留下空缺，但不会留下临时主题。
+// 在同一事务内插入临时行取得自增编号，再删除临时行。提交后编号可用于目录命名，后续失败可能留下空号。
 func (s *Store) ReserveTopicIDs(projectName string, count int) ([]string, error) {
 	if count < 1 {
 		return nil, errors.New("预留主题 ID 数量必须大于零")
@@ -264,6 +266,7 @@ func (s *Store) ReserveTopicIDs(projectName string, count int) ([]string, error)
 		}
 		return nil, fmt.Errorf("查询主题 ID 所属项目失败: %w", err)
 	}
+	// 事务内插入临时主题取得自增编号，再删除临时行。提交后编号可用于材料目录命名。
 	ids := make([]int64, 0, count)
 	for index := 0; index < count; index++ {
 		result, err := tx.Exec(`INSERT INTO topics(title, project_id) VALUES(?, ?)`, "__code_learning_reserved_id__", projectID)
@@ -292,6 +295,7 @@ func (s *Store) ReserveTopicIDs(projectName string, count int) ([]string, error)
 }
 
 // addTopic 在一个事务中保存主题；materials 非空时也保存对应材料快照。
+// 在一个事务内写入主题和材料快照。任一步失败触发回滚，提交后返回带编号的主题。
 func (s *Store) addTopic(topic model.Topic, materials []model.LearningMaterialSnapshot) (model.Topic, error) {
 	if strings.TrimSpace(topic.Title) == "" {
 		return model.Topic{}, errors.New("主题标题不能为空")
@@ -381,6 +385,7 @@ func (s *Store) UpdateExampleSnapshots(topicID string, files []model.LearningMat
 		return err
 	}
 	defer tx.Rollback()
+	// 仅更新匹配主题、路径和顺序的示例快照。任一条不匹配时回滚整个事务。
 	for _, file := range files {
 		result, err := tx.Exec(`UPDATE learning_materials SET content=? WHERE topic_id=? AND kind='example' AND project_relative_path=? AND position=?`, file.Content, id, file.Path, file.Position)
 		if err != nil {

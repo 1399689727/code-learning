@@ -1,3 +1,4 @@
+// 测试范围：学习材料路径校验、文件写入和项目指南更新。
 package learningmaterials
 
 import (

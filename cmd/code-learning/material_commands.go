@@ -1,4 +1,4 @@
-// Package main 读取并显示主题的学习指南和示例代码。
+// 文件功能：读取学习指南和示例正文，并将材料显示到终端。
 package main
 
 import (

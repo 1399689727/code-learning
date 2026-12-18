@@ -1,4 +1,4 @@
-// Package main 启动 Code Learning 命令行程序并处理最终错误。
+// Package main 提供 Code Learning 命令行入口，组装依赖并返回进程退出状态。
 package main
 
 import (

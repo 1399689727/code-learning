@@ -1,4 +1,4 @@
-// Package learningmaterials 检查并替换项目内的 Go 示例。
+// 文件功能：在目标项目内编译 Go 示例并安全替换修复后的文件。
 package learningmaterials
 
 import (
@@ -60,10 +60,12 @@ func (Service) ReadExample(root, path string) (string, error) {
 // CheckGo 在项目内创建临时目录编译单个示例，不运行生成的程序。
 // 临时目录位于项目内，使示例导入项目的 internal 包时遵守真实构建边界。
 // 编译错误作为诊断返回，无法启动 Go、环境故障或取消时返回错误。
+// 将内存正文写入目标模块下的临时目录，编译后删除目录。返回空诊断表示通过，源码错误作为诊断返回，环境故障作为错误返回。
 func (Service) CheckGo(ctx context.Context, root, path, content string) (string, error) {
 	if _, err := exec.LookPath("go"); err != nil {
 		return "", fmt.Errorf("找不到 Go: %w", err)
 	}
+	// 临时目录放在目标模块内，示例可以按该模块的规则导入 internal 包。
 	dir, err := os.MkdirTemp(root, "codelearningcheck-")
 	if err != nil {
 		return "", err
@@ -77,7 +79,12 @@ func (Service) CheckGo(ctx context.Context, root, path, content string) (string,
 	if err != nil {
 		return "", err
 	}
+	// 普通文件使用 go build，测试文件使用 go test -c 只编译。上下文取消会终止子进程。
 	cmd := exec.CommandContext(ctx, "go", "build", "-o", filepath.Join(dir, "example"), "."+string(filepath.Separator)+relativeDir)
+	if strings.HasSuffix(path, "_test.go") {
+		// 只编译测试，不运行测试函数或初始化代码。
+		cmd = exec.CommandContext(ctx, "go", "test", "-c", "-o", filepath.Join(dir, "example.test"), "."+string(filepath.Separator)+relativeDir)
+	}
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=readonly", "GOPROXY=off")
 	output, err := cmd.CombinedOutput()
@@ -89,6 +96,7 @@ func (Service) CheckGo(ctx context.Context, root, path, content string) (string,
 			return "", err
 		}
 		message := strings.TrimSpace(string(output))
+		// 环境和依赖故障直接返回错误，避免将无法由模型修复的问题当作源码诊断。
 		if goBuildEnvironmentError(message) {
 			return "", fmt.Errorf("Go 编译环境或依赖不可用: %s", message)
 		}
@@ -128,6 +136,7 @@ func (Service) ReplaceExample(root, path, oldContent, content string) error {
 	if err != nil {
 		return err
 	}
+	// 核对读取后的正文是否被其他操作修改。通过后使用同目录临时文件改名替换。
 	if string(current) != oldContent {
 		return fmt.Errorf("示例已被修改，拒绝覆盖: %s", path)
 	}

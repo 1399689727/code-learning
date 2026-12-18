@@ -1,5 +1,5 @@
-// Package app 验证 Learn 与 Fix 共用的 Go 示例修复流程。
-package app
+// 测试范围：验证 Learn 与 Fix 共用的 Go 示例修复流程。
+package learn
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"code-learning/internal/app/coderepair"
 	"code-learning/internal/app/ports"
 	"code-learning/internal/model"
 )
@@ -46,7 +47,7 @@ func (stub *repairModelStub) FixCode(_ context.Context, _, _ string, topics []mo
 func TestCodeRepairerChecksBeforeModelAndRepairsBatch(t *testing.T) {
 	checker := &repairCheckerStub{}
 	modelStub := &repairModelStub{result: []model.FixFile{{Path: "code-learning/topics/a/example.go", Content: "fixed-a"}, {Path: "code-learning/topics/b/example.go", Content: "fixed-b"}}}
-	repairer := CodeRepairer{Checker: checker, Model: modelStub}
+	repairer := coderepair.CodeRepairer{Checker: checker, Model: modelStub}
 	topics := []model.CodeRepairTopic{
 		{Topic: model.Topic{Title: "A"}, Files: []model.FixFile{{Path: "code-learning/topics/a/example.go", Content: "broken"}, {Path: "code-learning/topics/a/good.go", Content: "good"}}},
 		{Topic: model.Topic{Title: "B"}, Files: []model.FixFile{{Path: "code-learning/topics/b/example.go", Content: "broken"}}},
@@ -67,7 +68,7 @@ func TestCodeRepairerChecksBeforeModelAndRepairsBatch(t *testing.T) {
 
 // TestCodeRepairerRejectsIncompleteResult 验证模型漏修文件时不会返回可写入结果。
 func TestCodeRepairerRejectsIncompleteResult(t *testing.T) {
-	repairer := CodeRepairer{Checker: &repairCheckerStub{}, Model: &repairModelStub{}}
+	repairer := coderepair.CodeRepairer{Checker: &repairCheckerStub{}, Model: &repairModelStub{}}
 	updates, err := repairer.Repair(context.Background(), "/project", []model.CodeRepairTopic{{Files: []model.FixFile{{Path: "code-learning/topics/a/example.go", Content: "broken"}}}})
 	if err == nil || len(updates) != 0 {
 		t.Fatalf("不完整修复应失败: updates=%v err=%v", updates, err)
@@ -86,7 +87,7 @@ func TestLearningGraphRepairsBeforePersist(t *testing.T) {
 	guide := filepath.Join(root, "code-learning/topics/a/guide.md")
 	checker := &repairCheckerStub{}
 	modelStub := &repairModelStub{result: []model.FixFile{{Path: "code-learning/topics/a/example.go", Content: "fixed"}}}
-	graph := learningGraph{learner: Learner{Repairer: CodeRepairer{Checker: checker, Model: modelStub}, Materials: repairMaterialStub{}}}
+	graph := learningGraph{learner: Learner{Repairer: coderepair.CodeRepairer{Checker: checker, Model: modelStub}, Materials: repairMaterialStub{}}}
 	state := &LearningState{ProjectRoot: root, Project: model.Project{Name: "project", Language: "Go"}, Result: model.LearningResult{
 		Files:  []model.LearningFile{{Path: "topics/a/guide.md", Content: "guide"}, {Path: "topics/a/example.go", Content: "broken"}},
 		Topics: []model.LearningTopicEntry{{Title: "A", LearningGuides: []string{guide}, ExampleScripts: []string{path}}},

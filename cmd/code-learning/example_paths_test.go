@@ -1,4 +1,4 @@
-// Package main 测试示例路径检查和表格链接输出。
+// 测试范围：测试示例路径检查和表格链接输出。
 package main
 
 import (

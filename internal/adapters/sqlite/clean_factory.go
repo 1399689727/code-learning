@@ -1,4 +1,4 @@
-// Package sqlite 使用 SQLite 实现应用需要的存储操作。
+// 文件功能：为项目清理提供只读预检和可写数据库连接。
 package sqlite
 
 import "code-learning/internal/app/ports"

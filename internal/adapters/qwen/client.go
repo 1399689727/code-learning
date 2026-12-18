@@ -1,4 +1,4 @@
-// Package qwen 加载配置并通过 Token Plan 接口调用学习模型。
+// Package qwen 提供千问请求客户端，支持主题规划、材料生成和示例修复。
 //
 // 请求失败时隐藏当前 API Key。
 package qwen

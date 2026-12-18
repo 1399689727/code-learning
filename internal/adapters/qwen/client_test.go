@@ -1,4 +1,4 @@
-// Package qwen 测试千问配置检查和聊天请求处理。
+// 测试范围：测试千问配置检查和聊天请求处理。
 package qwen
 
 import (

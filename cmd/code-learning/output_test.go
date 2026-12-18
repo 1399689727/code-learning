@@ -1,4 +1,4 @@
-// Package main 检查命令能否把输出错误返回给调用者。
+// 测试范围：检查命令能否把输出错误返回给调用者。
 package main
 
 import (

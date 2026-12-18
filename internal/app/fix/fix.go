@@ -1,11 +1,12 @@
-// Package app 编排主题示例的编译检查和修复。
-package app
+// 文件功能：读取已有主题的示例，修复编译错误并更新文件和快照。
+package fix
 
 import (
 	"context"
 	"fmt"
 	"path/filepath"
 
+	"code-learning/internal/app/coderepair"
 	"code-learning/internal/app/ports"
 	"code-learning/internal/model"
 )
@@ -33,10 +34,11 @@ type FixFiles interface {
 type Fixer struct {
 	Store    FixStore
 	Files    FixFiles
-	Repairer CodeRepairer
+	Repairer coderepair.CodeRepairer
 }
 
 // Fix 只保存编译通过的 Go 示例。文件和数据库分别写入，错误时返回已完成的路径。
+// 从快照确定示例顺序，读取本地正文并交给修复器。复检通过后逐个替换文件，再更新快照；中途失败时结果保留已替换路径。
 func (f Fixer) Fix(ctx context.Context, id string) (FixResult, error) {
 	var result FixResult
 	topic, err := f.Store.Get(id)
@@ -57,6 +59,7 @@ func (f Fixer) Fix(ctx context.Context, id string) (FixResult, error) {
 	if root == "" {
 		return result, fmt.Errorf("未找到主题所属项目")
 	}
+	// 以数据库快照确定示例顺序和路径，再读取本地正文，用于替换前检查文件是否变化。
 	snapshots, err := f.Store.MaterialSnapshots(id, model.LearningMaterialKindExample)
 	if err != nil {
 		return result, err
@@ -82,6 +85,7 @@ func (f Fixer) Fix(ctx context.Context, id string) (FixResult, error) {
 	if err != nil {
 		return result, err
 	}
+	// 修复器只返回已复编译的正文。没有编译错误时返回空更新，直接结束。
 	updates, err := f.Repairer.Repair(ctx, root, []model.CodeRepairTopic{{Topic: topic, Guides: guides, Files: examples}})
 	if err != nil {
 		return result, err
@@ -90,6 +94,7 @@ func (f Fixer) Fix(ctx context.Context, id string) (FixResult, error) {
 		return result, nil
 	}
 	var changed []model.LearningMaterialSnapshot
+	// 逐个替换文件并收集快照更新。中途失败时返回已替换路径，数据库更新在文件替换完成后执行。
 	for _, snapshot := range snapshots {
 		content, ok := updates[snapshot.Path]
 		if !ok {

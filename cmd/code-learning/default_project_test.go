@@ -1,4 +1,4 @@
-// Package main 测试默认项目和默认主题的设置与清理行为。
+// 测试范围：测试默认项目和默认主题的设置与清理行为。
 package main
 
 import (
@@ -26,7 +26,7 @@ func TestDefaultTopicWorkflow(t *testing.T) {
 	}
 	store := openCleanTestStore(t, home)
 	registerCleanTestProject(t, store, "default-topic", project)
-	topic, err := store.AddTopicWithMaterials(model.Topic{SchemaVersion: 2, Title: "默认主题", OriginProject: "default-topic", ExampleScripts: []string{filepath.Join(project, "code-learning", "example.go")}}, nil)
+	topic, err := store.AddTopicWithMaterials(model.Topic{SchemaVersion: 2, Title: "默认主题", OriginProject: "default-topic", ExampleScripts: []string{filepath.Join(project, "code-learning", "example.go")}}, []model.LearningMaterialSnapshot{{Kind: model.LearningMaterialKindExample, Path: "code-learning/example.go", Position: 0, Content: "package example\n"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +51,10 @@ func TestDefaultTopicWorkflow(t *testing.T) {
 	}
 	if out, err := execute("show"); err != nil || !strings.Contains(out, "ID："+topic.ID) {
 		t.Fatalf("show: %q, %v", out, err)
+	}
+	// 删除本地副本后，example 仍应从数据库读取正文。
+	if err := os.Remove(filepath.Join(project, "code-learning", "example.go")); err != nil {
+		t.Fatal(err)
 	}
 	if out, err := execute("example"); err != nil || !strings.Contains(out, "package example") {
 		t.Fatalf("example: %q, %v", out, err)

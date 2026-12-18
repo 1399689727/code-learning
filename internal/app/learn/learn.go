@@ -1,10 +1,11 @@
-// Package app 编排 Code Learning 的跨步骤应用用例。
-package app
+// Package learn 提供项目学习入口，连接主题规划、材料生成与保存流程。
+package learn
 
 import (
 	"context"
 	"go.uber.org/zap"
 
+	"code-learning/internal/app/coderepair"
 	"code-learning/internal/app/ports"
 	"code-learning/internal/model"
 )
@@ -21,7 +22,7 @@ type Learner struct {
 	Planner              ports.LearningTopicPlanner     // 规划尚未登记主题的结构化 agent。
 	Author               ports.LearningMaterialAgent    // 为已检查计划生成并自审材料的结构化 agent。
 	Materials            ports.LearningMaterialWriter   // 校验模型引用并安全写入项目学习目录。
-	Repairer             CodeRepairer                   // 写入前编译新 Go 示例，必要时修复并复检。
+	Repairer             coderepair.CodeRepairer        // 写入前编译新 Go 示例，必要时修复并复检。
 	PlanningInstructions string                         // 规划 agent 的唯一指令文本，由组合根注入。
 	MaterialInstructions string                         // 材料生成/自审 agent 的唯一指令文本，由组合根注入。
 }

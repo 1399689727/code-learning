@@ -1,5 +1,5 @@
-// Package app 在写入材料前检查 Go 示例，并复用已有主题的修复能力。
-package app
+// 文件功能：检查 Go 示例编译结果，按需请求修复并复检，返回可保存的正文。
+package coderepair
 
 import (
 	"context"
@@ -29,10 +29,12 @@ type CodeRepairer struct {
 
 // Repair 编译输入示例，并在存在源码错误时一次性请求模型修复整批失败文件。
 // 返回值只包含发生修复的原路径及新正文；任何失败都不会修改调用方的文件或快照。
+// 逐个编译输入文件，将失败项及诊断一次性交给模型。核对返回路径并复编译，全部通过才返回正文供调用方保存。
 func (r CodeRepairer) Repair(ctx context.Context, root string, topics []model.CodeRepairTopic) (map[string]string, error) {
 	if r.Checker == nil {
 		return nil, errors.New("未配置 Go 示例编译能力")
 	}
+	// 检查整批路径唯一性，并仅收集编译失败的文件及诊断，保留所属主题的指南。
 	seen := make(map[string]struct{})
 	broken := make([]model.CodeRepairTopic, 0, len(topics))
 	for _, topic := range topics {
@@ -57,6 +59,7 @@ func (r CodeRepairer) Repair(ctx context.Context, root string, topics []model.Co
 			broken = append(broken, current)
 		}
 	}
+	// 全部编译通过时无需请求模型，返回空更新。
 	if len(broken) == 0 {
 		return nil, nil
 	}
@@ -71,6 +74,7 @@ func (r CodeRepairer) Repair(ctx context.Context, root string, topics []model.Co
 	if err != nil {
 		return nil, err
 	}
+	// 将模型返回的路径与失败文件集合核对，逐个复编译后才返回正文。调用方负责写入。
 	wanted := make(map[string]struct{})
 	for _, topic := range broken {
 		for _, file := range topic.Files {

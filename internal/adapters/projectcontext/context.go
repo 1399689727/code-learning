@@ -1,4 +1,4 @@
-// Package projectcontext 识别项目语言，并收集供学习流程使用的项目资料。
+// 文件功能：识别项目语言，收集限量的源码、文档和主题记录供模型使用。
 package projectcontext
 
 import (
@@ -64,6 +64,7 @@ func (Service) Detect(root string) (string, error) {
 // Collect 为规划和材料生成阶段收集同一份项目资料。
 // 它读取项目说明和适用标准，先尝试用 CodeGraph 分析源码；失败时直接读取源码，并附上源码路径和已有主题。
 // 缺少可选文档时跳过；其他读取或数据库查询失败时返回错误。结果最多 96 KiB，裁剪时不会截断 UTF-8 字符或破坏主题 JSON。
+// 按预算收集项目资料，优先查询 CodeGraph，失败时读取有限源码。再附加源码路径清单和两种状态的中央主题记录。
 func (service Service) Collect(ctx context.Context, root string, project model.Project, store ports.TopicCatalog) (string, error) {
 	var contextText strings.Builder
 	contextText.WriteString("项目路径：" + root + "\n项目名称：" + project.Name + "\n项目语言：" + project.Language + "\n")
@@ -111,6 +112,7 @@ func (service Service) Collect(ctx context.Context, root string, project model.P
 	if documentOmissions > 0 {
 		appendContextSection(&contextText, "项目文档预算说明", []byte(fmt.Sprintf("有 %d 篇项目文档因上下文预算而被省略或截断。", documentOmissions)), &totalBudget)
 	}
+	// 限制 CodeGraph 查询时间。查询失败或返回空内容时，使用本地源码读取作为回退。
 	graphContext, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	graph := exec.CommandContext(graphContext, "codegraph", "explore", "项目核心调用路径、语法与实现模式")
@@ -145,6 +147,7 @@ func (service Service) Collect(ctx context.Context, root string, project model.P
 	}
 	indexBudget := maxContextSourceIndex
 	appendContextSection(&contextText, "项目中实际存在的源码文件路径（引用只能使用此清单中的文件）", []byte(sourceIndex), &totalBudget, &indexBudget)
+	// 同时读取两种学习状态，为模型区分待学习与已学会主题；输出按字节预算裁剪。
 	unlearned, err := store.List(false)
 	if err != nil {
 		return "", err
@@ -172,6 +175,7 @@ func (service Service) Collect(ctx context.Context, root string, project model.P
 
 // appendContextSection 按剩余字节数添加文本，超出上限时保留完整 UTF-8 字符并注明内容已裁剪。
 func appendContextSection(dst *strings.Builder, title string, content []byte, budgets ...*int) bool {
+	// 标题和正文共同占用预算。截断时保留完整 UTF-8 字符并尽量写入截断提示。
 	header := []byte("\n--- " + title + " ---\n")
 	remaining := maxLearningContextBytes - dst.Len()
 	for _, budget := range budgets {
@@ -262,6 +266,7 @@ func collectProjectSourceIndex(root string) (string, error) {
 			}
 			return nil
 		}
+		// 只登记支持的源码扩展名，路径清单供模型引用时核对。
 		extension := strings.ToLower(filepath.Ext(entry.Name()))
 		if extension != ".go" && extension != ".py" && extension != ".sql" {
 			return nil
@@ -317,6 +322,7 @@ func collectSourceFallback(root string) (string, error) {
 		if err != nil {
 			return err
 		}
+		// 限制单文件和总读取量，避免回退上下文占用过多请求空间。
 		if len(data) > 10000 {
 			data = data[:10000]
 		}

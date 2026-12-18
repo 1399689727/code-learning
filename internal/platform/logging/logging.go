@@ -1,4 +1,4 @@
-// Package logging 创建供命令入口使用的统一终端日志器。
+// 文件功能：创建写入指定输出流的结构化日志器，按调试选项选择级别。
 package logging
 
 import (

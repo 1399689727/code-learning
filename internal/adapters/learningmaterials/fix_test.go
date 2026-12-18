@@ -1,4 +1,4 @@
-// Package learningmaterials 验证 Go 示例编译与环境错误分类。
+// 测试范围：验证 Go 示例编译与环境错误分类。
 package learningmaterials
 
 import (
@@ -42,6 +42,24 @@ func TestCheckGoAllowsProjectInternalImports(t *testing.T) {
 		if strings.HasPrefix(entry.Name(), "codelearningcheck-") {
 			t.Fatalf("临时编译目录未清理: %s", entry.Name())
 		}
+	}
+}
+
+// TestCheckGoCompilesTestFiles 验证独立测试文件只编译，不执行测试。
+func TestCheckGoCompilesTestFiles(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.test/project\ngo 1.21\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Join(runtime.GOROOT(), "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	content := "package demo\nimport \"testing\"\nfunc TestExample(t *testing.T) { t.Fatal(\"must not run\") }\n"
+	diagnostic, err := (Service{}).CheckGo(context.Background(), root, "code-learning/topics/demo/example_fake_test.go", content)
+	if err != nil || diagnostic != "" {
+		t.Fatalf("测试文件编译失败: diagnostic=%q err=%v", diagnostic, err)
+	}
+	diagnostic, err = (Service{}).CheckGo(context.Background(), root, "example_fake_test.go", "package demo\nimport \"testing\"\nfunc TestExample(t *testing.T) { missing() }\n")
+	if err != nil || !strings.Contains(diagnostic, "undefined: missing") {
+		t.Fatalf("测试源码错误未返回: diagnostic=%q err=%v", diagnostic, err)
 	}
 }
 

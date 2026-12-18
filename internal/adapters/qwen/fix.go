@@ -1,4 +1,4 @@
-// Package qwen 通过结构化请求修复学习示例。
+// 文件功能：整理编译诊断和相关源码，请求千问返回修复后的示例。
 package qwen
 
 import (
@@ -66,6 +66,7 @@ func repairSourceContext(root string, topics []model.CodeRepairTopic) map[string
 			if _, exists := result[path]; exists {
 				continue
 			}
+			// 先解析符号链接再检查路径归属，避免把项目外的源码加入请求。
 			resolved, err := filepath.EvalSymlinks(filepath.Join(base, path))
 			if err != nil {
 				continue
@@ -82,6 +83,7 @@ func repairSourceContext(root string, topics []model.CodeRepairTopic) map[string
 			if err != nil || !utf8.Valid(data) {
 				continue
 			}
+			// 按总字节预算截断，并回退到完整 UTF-8 字符边界。
 			if len(data) > remaining {
 				data = data[:remaining]
 				for len(data) > 0 && !utf8.Valid(data) {

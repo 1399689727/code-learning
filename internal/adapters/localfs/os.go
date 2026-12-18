@@ -1,4 +1,4 @@
-// Package localfs 让应用用例可以使用本机文件系统。
+// 文件功能：提供本地文件读取、路径解析和目录操作，供应用用例调用。
 package localfs
 
 import (

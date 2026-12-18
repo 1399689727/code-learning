@@ -24,12 +24,13 @@
 - `set-default-topic <主题ID>`：校验主题存在后将默认主题持久化到 SQLite；`none` 不是有效主题 ID。设置后 `show`、`example`、`done`、`undo` 可省略主题 ID；提供 ID 时使用指定 ID。省略 ID 且未设置默认主题时返回提示错误。清理默认主题所属项目时同步清除默认主题。
 - 清理默认项目时，默认范围在同一数据库事务中恢复为 `all`。
 - `projects`：以自适应表格显示项目 ID、名称、语言和路径。
+- 列表按主题 ID 排序；空结果显示明确提示。搜索查询所有项目，表格列宽按内容和终端宽度分配。
 - `show [主题ID]`：显示主题详情；参数省略时使用默认主题。
-- `example [主题ID]`：读取并显示主题示例；优先使用 SQLite 快照，旧记录无快照时读取经路径校验的本地文件，参数省略时使用默认主题。
+- `example [主题ID]`：读取并显示主题示例；从 SQLite 快照读取；缺少快照时返回错误，参数省略时使用默认主题。
 - `search <关键词>`：按主题名称搜索，并复用主题表格输出。
 - `done [主题ID]` / `undo [主题ID]`：设置主题状态，参数省略时使用默认主题。
 - `learn <项目绝对路径>`：登记或复用项目记录，规划新主题，并按需要生成学习材料；完整流程、分支和失败副作用见 [learn 核心流程规格](learning-workflow.md)。
-- `--debug` 是全局诊断选项，可置于命令、子命令和位置参数前后。输出规则与验收见 [Debug 日志规格](debug-logging.md)。
+- `--debug` 是默认关闭的全局诊断选项，可置于命令和位置参数前后。开启后输出阶段、分支和耗时诊断到 stderr，不改变业务结果、数据副作用或退出状态。成功命令不输出 INFO，最终失败由 CLI 边界记录一次 ERROR。日志遵循[用户级 Logging standard](/Users/wecash/.codex/standards/Logging%20standard.md)。
 - `clean <项目绝对路径>`：清理一个已登记项目的本地学习目录、项目记录及其全部主题；边界和失败语义见 [clean 规格](clean.md)。
 - `example` 的路径和失败语义见 [学习材料读取命令规格](detail.md)。
 - `help`、`-h`、`--help`：显示用法。
@@ -37,7 +38,7 @@
 ## Learn 运行边界
 
 - `learn` 使用 [learn 核心流程规格](learning-workflow.md) 定义的 Go Agent + Graph；模型只返回结构化计划、材料及按需请求的 Go 示例修复结果，Go 负责编译检查、校验与文件/SQLite 副作用。
-- `internal/app/learning_prompt.go` 是学习规划和材料生成时的唯一指令源。学习 agent 的 Qwen 请求只由 `learn` 发起。
+- `internal/app/learn/learning_prompt.go` 是学习规划和材料生成时的唯一指令源。学习 agent 的 Qwen 请求只由 `learn` 发起。
 - Token Plan 配置保存在本地 JSON 文件中，不从环境变量读取；真实凭证不得提交或输出。
 
 ## 验收条件
@@ -45,7 +46,7 @@
 - 命令正文或帮助信息写入 stdout、stderr 失败时，命令返回写入错误并以失败状态退出。
 
 - 新数据库只创建空 schema；已有数据库记录可查询和维护。
-- 本规格列出的 CLI 命令均可使用。具体参数、输出和失败语义见各命令的详细规格，项目和主题列表见 [列表流程](../list-flow.md)。
+- 本规格列出的 CLI 命令均可使用。具体参数、输出和失败语义见各命令的详细规格，列表行为见本规格的 CLI 行为。
 - 每个主题只关联一个已登记项目，新主题初始状态为待学习。
 - `learn` 的材料目录、持久化和失败边界以 [Learn 核心流程规格](learning-workflow.md) 为准。
 - 本地凭证配置不纳入 Git，程序错误不泄露 API Key。

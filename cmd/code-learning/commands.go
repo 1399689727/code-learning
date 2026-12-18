@@ -1,4 +1,4 @@
-// Package main 检查命令参数，调用对应功能并显示结果。
+// 文件功能：分派已解析的命令，汇总学习和清理结果并输出到终端。
 //
 // 数据访问和学习流程由入口传入；本文件返回错误，不直接结束进程。
 package main
@@ -15,6 +15,8 @@ import (
 	"go.uber.org/zap"
 
 	"code-learning/internal/app"
+	"code-learning/internal/app/fix"
+	"code-learning/internal/app/learn"
 	"code-learning/internal/model"
 	"code-learning/internal/platform/logging"
 )
@@ -51,8 +53,8 @@ type dependencies struct {
 	openStore     func() (commandStore, error)
 	clean         func(string) (app.CleanResult, error)
 	loadMaterials func(string, app.MaterialGroup) ([]app.LearningMaterial, error)
-	learn         func(context.Context, string) (app.LearningRunResult, error)
-	fix           func(context.Context, string) (app.FixResult, error)
+	learn         func(context.Context, string) (learn.LearningRunResult, error)
+	fix           func(context.Context, string) (fix.FixResult, error)
 }
 
 // run 检查命令参数，调用对应功能并输出结果。
@@ -63,7 +65,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, dependencies 
 }
 
 // runParsed 执行已解析的命令，供程序入口和测试共用。
+// 先处理参数错误，再分派命令。命令结果写入 stdout，诊断写入 stderr，错误交给 main 决定退出状态。
 func runParsed(options CommandOptions, parseErr error, stdin io.Reader, stdout, stderr io.Writer, dependencies dependencies) error {
+	// 优先使用入口注入的日志器，测试或独立调用未提供时根据调试选项创建。
 	logger := dependencies.logger
 	if logger == nil {
 		logger = newCommandLogger(options.Debug, stderr)
@@ -243,6 +247,7 @@ func runCommand(options CommandOptions, stdin io.Reader, stdout, stderr io.Write
 }
 
 // runLearn 按项目路径启动学习流程；Qwen 在程序内部使用，不需要用户作为参数传入。
+// 要求交互式终端，执行学习后按新建、关联和跳过主题汇报。失败时仍显示已知的写入结果。
 func runLearn(args []string, stdin io.Reader, stdout io.Writer, dependencies dependencies) error {
 	if len(args) != 1 {
 		return errors.New("用法: code-learning learn <项目绝对路径>")
@@ -255,6 +260,7 @@ func runLearn(args []string, stdin io.Reader, stdout io.Writer, dependencies dep
 	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
 		return errors.New("learn 只能在交互式终端中运行")
 	}
+	// 学习失败时仍检查结果中的已写文件，向终端报告已知副作用。
 	result, err := dependencies.learn(context.Background(), args[0])
 	if err != nil {
 		if len(result.Files) > 0 {

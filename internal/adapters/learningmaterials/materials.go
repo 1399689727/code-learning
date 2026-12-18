@@ -1,4 +1,4 @@
-// Package learningmaterials 检查学习材料路径，并把材料写入项目目录。
+// Package learningmaterials 校验并写入项目学习材料，支持 Go 示例编译与替换。
 package learningmaterials
 
 import (
@@ -18,6 +18,7 @@ type Service struct{}
 // 指南和示例必须指向本次生成的项目 code-learning 目录文件；源码位置必须指向项目内已存在的文件。
 // 如果符号链接把路径引到允许目录之外，函数会返回错误。
 func (Service) Validate(root string, result model.LearningResult) error {
+	// 先建立本次待写文件的路径索引。新文件尚未落盘，主题引用可以通过索引核对。
 	allowedGuides := make(map[string]bool, len(result.Files))
 	filePaths := make([]string, 0, len(result.Files))
 	for _, file := range result.Files {
@@ -123,6 +124,7 @@ func (Service) Write(projectRoot string, files []model.LearningFile) ([]string, 
 		if err != nil || parentRelative == ".." || strings.HasPrefix(parentRelative, ".."+string(filepath.Separator)) {
 			return created, errors.New("学习材料父目录越出项目 code-learning 目录")
 		}
+		// 独占创建文件以防检查后已有其他写入。写入或关闭失败时尝试删除当前不完整文件。
 		fileHandle, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if err != nil {
 			return created, err

@@ -1,9 +1,8 @@
-// Package app 编排 Code Learning 的跨步骤应用用例。
+// 文件功能：从 SQLite 读取主题材料快照并拼装项目指南。
 package app
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -22,24 +21,24 @@ const (
 	MaterialGroupExample MaterialGroup = "example"
 )
 
-// LearningMaterial 保存从 SQLite 快照或校验后的项目文件读取的学习材料。
+// LearningMaterial 保存从 SQLite 快照读取的学习材料。
 type LearningMaterial struct {
 	Kind    string // 材料类型，例如学习指南或示例代码。
 	Path    string // 相对项目 code-learning 目录的材料路径。
 	Content string // 材料完整内容。
 }
 
-// MaterialReader 优先读取主题的 SQLite 快照，并为旧记录回退读取项目文件。
+// MaterialReader 从 SQLite 读取主题材料和项目指南。
 type MaterialReader struct {
 	Topics    ports.TopicReader            // 主题与项目记录查询能力。
 	Snapshots ports.MaterialSnapshotReader // 主题生成材料的 SQLite 快照读取能力。
-	Files     ports.FileSystem             // 历史材料的本地文件读取能力。
 	Logger    *zap.SugaredLogger           // 命令入口注入的结构化日志器；nil 时不产生日志。
 }
 
 // LoadProjectGuide 按项目名称或 ID 从 SQLite 主题记录和指南快照拼装项目介绍。
+// 先按项目名称或 ID 找到项目，再查询全部主题，交给 ComposeProjectGuide 拼装正文。
 func (reader MaterialReader) LoadProjectGuide(projectRef string) (materials []LearningMaterial, returnErr error) {
-	started := beginDebugOperation(reader.Logger, "project.guide.load")
+	started := BeginDebugOperation(reader.Logger, "project.guide.load")
 	defer func() {
 		if reader.Logger != nil {
 			outcome := "success"
@@ -49,13 +48,13 @@ func (reader MaterialReader) LoadProjectGuide(projectRef string) (materials []Le
 			reader.Logger.Debugw("project.guide.load.finished", "duration", time.Since(started), "outcome", outcome, "material_count", len(materials))
 		}
 	}()
-	lookupStarted := beginDebugOperation(reader.Logger, "project.guide.lookup")
+	lookupStarted := BeginDebugOperation(reader.Logger, "project.guide.lookup")
 	projects, err := reader.Topics.Projects()
 	if err != nil {
-		finishDebugOperation(reader.Logger, "project.guide.lookup", lookupStarted, err)
+		FinishDebugOperation(reader.Logger, "project.guide.lookup", lookupStarted, err)
 		return nil, err
 	}
-	finishDebugOperation(reader.Logger, "project.guide.lookup", lookupStarted, nil, "project_count", len(projects))
+	FinishDebugOperation(reader.Logger, "project.guide.lookup", lookupStarted, nil, "project_count", len(projects))
 	var selected *model.Project
 	for index := range projects {
 		if projects[index].ID == projectRef || projects[index].Name == projectRef {
@@ -68,16 +67,16 @@ func (reader MaterialReader) LoadProjectGuide(projectRef string) (materials []Le
 	if selected == nil {
 		return nil, fmt.Errorf("未找到项目 %s", projectRef)
 	}
-	topicStarted := beginDebugOperation(reader.Logger, "project.guide.topics")
+	topicStarted := BeginDebugOperation(reader.Logger, "project.guide.topics")
 	topics, err := reader.Topics.ListAllByProject(selected.Name)
 	if err != nil {
-		finishDebugOperation(reader.Logger, "project.guide.topics", topicStarted, err)
+		FinishDebugOperation(reader.Logger, "project.guide.topics", topicStarted, err)
 		return nil, err
 	}
-	finishDebugOperation(reader.Logger, "project.guide.topics", topicStarted, nil, "topic_count", len(topics))
-	composeStarted := beginDebugOperation(reader.Logger, "project.guide.compose")
+	FinishDebugOperation(reader.Logger, "project.guide.topics", topicStarted, nil, "topic_count", len(topics))
+	composeStarted := BeginDebugOperation(reader.Logger, "project.guide.compose")
 	content, err := ComposeProjectGuide(*selected, topics, reader.Snapshots)
-	finishDebugOperation(reader.Logger, "project.guide.compose", composeStarted, err, "topic_count", len(topics))
+	FinishDebugOperation(reader.Logger, "project.guide.compose", composeStarted, err, "topic_count", len(topics))
 	if err != nil {
 		return nil, err
 	}
@@ -85,12 +84,13 @@ func (reader MaterialReader) LoadProjectGuide(projectRef string) (materials []Le
 }
 
 // Load 只读取指定类别的主题材料；任一目标材料无效时不返回部分结果。
+// 核对主题路径与快照的类别和顺序。主题有材料路径但缺少快照时返回错误。
 func (reader MaterialReader) Load(topicID string, group MaterialGroup) (materials []LearningMaterial, returnErr error) {
 	kind, err := materialGroupName(group)
 	if err != nil {
 		return nil, err
 	}
-	started := beginDebugOperation(reader.Logger, "material.load", "group", string(group))
+	started := BeginDebugOperation(reader.Logger, "material.load", "group", string(group))
 	defer func() {
 		if reader.Logger != nil {
 			outcome := "success"
@@ -100,33 +100,36 @@ func (reader MaterialReader) Load(topicID string, group MaterialGroup) (material
 			reader.Logger.Debugw("material.load.finished", "group", string(group), "duration", time.Since(started), "outcome", outcome, "material_count", len(materials))
 		}
 	}()
-	lookupStarted := beginDebugOperation(reader.Logger, "material.topic_lookup", "group", string(group))
+	lookupStarted := BeginDebugOperation(reader.Logger, "material.topic_lookup", "group", string(group))
 	topic, err := reader.Topics.Get(topicID)
 	if err != nil {
-		finishDebugOperation(reader.Logger, "material.topic_lookup", lookupStarted, err, "group", string(group))
+		FinishDebugOperation(reader.Logger, "material.topic_lookup", lookupStarted, err, "group", string(group))
 		return nil, err
 	}
-	finishDebugOperation(reader.Logger, "material.topic_lookup", lookupStarted, nil, "group", string(group))
+	FinishDebugOperation(reader.Logger, "material.topic_lookup", lookupStarted, nil, "group", string(group))
 	paths := selectedMaterialPaths(topic, group)
 	if len(paths) == 0 {
 		return nil, nil
 	}
-	var snapshots []model.LearningMaterialSnapshot
-	if reader.Snapshots != nil {
-		snapshotStarted := beginDebugOperation(reader.Logger, "material.snapshot.lookup", "group", string(group))
-		snapshots, err = reader.Snapshots.MaterialSnapshots(topic.ID, string(group))
-		finishDebugOperation(reader.Logger, "material.snapshot.lookup", snapshotStarted, err, "group", string(group), "material_count", len(snapshots))
-		if err != nil {
-			return nil, err
-		}
+	if reader.Snapshots == nil {
+		return nil, fmt.Errorf("未配置主题材料快照读取能力")
 	}
-	projectsStarted := beginDebugOperation(reader.Logger, "material.project_lookup", "group", string(group))
-	projects, err := reader.Topics.Projects()
+	snapshotStarted := BeginDebugOperation(reader.Logger, "material.snapshot.lookup", "group", string(group))
+	snapshots, err := reader.Snapshots.MaterialSnapshots(topic.ID, string(group))
+	FinishDebugOperation(reader.Logger, "material.snapshot.lookup", snapshotStarted, err, "group", string(group), "material_count", len(snapshots))
 	if err != nil {
-		finishDebugOperation(reader.Logger, "material.project_lookup", projectsStarted, err, "group", string(group))
 		return nil, err
 	}
-	finishDebugOperation(reader.Logger, "material.project_lookup", projectsStarted, nil, "group", string(group))
+	if len(snapshots) == 0 {
+		return nil, fmt.Errorf("主题 %s 的%s缺少 SQLite 快照", topic.ID, kind)
+	}
+	projectsStarted := BeginDebugOperation(reader.Logger, "material.project_lookup", "group", string(group))
+	projects, err := reader.Topics.Projects()
+	if err != nil {
+		FinishDebugOperation(reader.Logger, "material.project_lookup", projectsStarted, err, "group", string(group))
+		return nil, err
+	}
+	FinishDebugOperation(reader.Logger, "material.project_lookup", projectsStarted, nil, "group", string(group))
 	var projectPath string
 	for _, project := range projects {
 		if project.Name == topic.OriginProject {
@@ -139,15 +142,9 @@ func (reader MaterialReader) Load(topicID string, group MaterialGroup) (material
 	if projectPath == "" {
 		return nil, fmt.Errorf("未找到主题 %s 的所属项目登记: %s", topic.ID, topic.OriginProject)
 	}
-	if len(snapshots) > 0 {
-		readStarted := beginDebugOperation(reader.Logger, "material.snapshot.read", "group", string(group))
-		materials, err = materialsFromSnapshots(paths, snapshots, string(group), projectPath)
-		finishDebugOperation(reader.Logger, "material.snapshot.read", readStarted, err, "group", string(group), "material_count", len(materials))
-		return materials, err
-	}
-	readStarted := beginDebugOperation(reader.Logger, "material.read", "group", string(group))
-	materials, err = loadTopicMaterials(paths, kind, projectPath, reader.Files)
-	finishDebugOperation(reader.Logger, "material.read", readStarted, err, "group", string(group), "material_count", len(materials))
+	readStarted := BeginDebugOperation(reader.Logger, "material.snapshot.read", "group", string(group))
+	materials, err = materialsFromSnapshots(paths, snapshots, string(group), projectPath)
+	FinishDebugOperation(reader.Logger, "material.snapshot.read", readStarted, err, "group", string(group), "material_count", len(materials))
 	return materials, err
 }
 
@@ -208,80 +205,6 @@ func selectedMaterialPaths(topic model.Topic, group MaterialGroup) []string {
 	default:
 		return nil
 	}
-}
-
-// loadTopicMaterials 校验所选材料均位于项目 code-learning 目录内并读取其内容。
-func loadTopicMaterials(paths []string, kind, projectPath string, files ports.FileSystem) ([]LearningMaterial, error) {
-	if len(paths) == 0 {
-		return nil, nil
-	}
-	root, err := files.EvalSymlinks(projectPath)
-	if err != nil {
-		return nil, fmt.Errorf("解析主题所属项目路径失败: %w", err)
-	}
-	rootInfo, err := files.Stat(root)
-	if err != nil {
-		return nil, fmt.Errorf("读取主题所属项目路径失败: %w", err)
-	}
-	if !rootInfo.IsDir() {
-		return nil, fmt.Errorf("主题所属项目路径不是目录: %s", root)
-	}
-	learningRoot := filepath.Join(root, "code-learning")
-	learningInfo, err := files.Lstat(learningRoot)
-	if err != nil {
-		return nil, fmt.Errorf("主题学习材料目录不可用 %s: %w", learningRoot, err)
-	}
-	if learningInfo.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("项目 code-learning 目录不能是符号链接: %s", learningRoot)
-	}
-	if !learningInfo.IsDir() {
-		return nil, fmt.Errorf("项目 code-learning 路径不是目录: %s", learningRoot)
-	}
-	resolvedLearningRoot, err := files.EvalSymlinks(learningRoot)
-	if err != nil {
-		return nil, fmt.Errorf("解析项目学习目录失败: %w", err)
-	}
-	if filepath.Clean(resolvedLearningRoot) != filepath.Clean(learningRoot) {
-		return nil, fmt.Errorf("项目学习目录不能通过符号链接越出或偏离目标目录: %s", learningRoot)
-	}
-	if info, err := files.Stat(resolvedLearningRoot); err != nil {
-		return nil, fmt.Errorf("读取项目学习目录失败: %w", err)
-	} else if !info.IsDir() {
-		return nil, fmt.Errorf("项目学习路径不是目录: %s", resolvedLearningRoot)
-	}
-	materials := make([]LearningMaterial, 0, len(paths))
-	for _, storedPath := range paths {
-		path := normalizeMaterialPath(storedPath)
-		if !filepath.IsAbs(path) {
-			return nil, fmt.Errorf("%s路径必须是绝对路径: %s", kind, storedPath)
-		}
-		cleanPath := filepath.Clean(path)
-		relative, err := filepath.Rel(resolvedLearningRoot, cleanPath)
-		if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			return nil, fmt.Errorf("主题材料路径越出项目 code-learning 目录: %s", storedPath)
-		}
-		resolved, err := files.EvalSymlinks(cleanPath)
-		if err != nil {
-			return nil, fmt.Errorf("读取主题%s失败 %s: %w", kind, storedPath, err)
-		}
-		relative, err = filepath.Rel(resolvedLearningRoot, resolved)
-		if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			return nil, fmt.Errorf("%s路径通过符号链接越出项目 code-learning 目录: %s", kind, storedPath)
-		}
-		info, err := files.Stat(resolved)
-		if err != nil {
-			return nil, fmt.Errorf("读取主题%s信息失败 %s: %w", kind, storedPath, err)
-		}
-		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("主题%s不是常规文件: %s", kind, storedPath)
-		}
-		content, err := files.ReadFile(resolved)
-		if err != nil {
-			return nil, fmt.Errorf("读取主题%s失败 %s: %w", kind, storedPath, err)
-		}
-		materials = append(materials, LearningMaterial{Kind: kind, Path: filepath.ToSlash(relative), Content: string(content)})
-	}
-	return materials, nil
 }
 
 // normalizeMaterialPath 去除存储路径两端空白及包裹整个路径的一对 Markdown 反引号。

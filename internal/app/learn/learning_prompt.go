@@ -1,5 +1,5 @@
-// Package app 定义 Qwen 学习工作流中不同 agent 使用的执行指令。
-package app
+// 文件功能：保存主题规划和材料生成指令，供学习流程发送给千问。
+package learn
 
 // TopicPlanningInstructions 约束主题规划 agent 只提出基于源码且尚未登记的主题。
 const TopicPlanningInstructions = `你是 Code Learning 的主题规划 agent。根据目标项目资料和中央主题记录，规划值得学习的新主题，标记相关主题。

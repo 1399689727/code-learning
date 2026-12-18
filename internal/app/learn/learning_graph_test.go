@@ -1,5 +1,5 @@
-// Package app 验证学习图迁移后空计划和阶段失败的执行结果。
-package app
+// 测试范围：验证学习图迁移后空计划和阶段失败的执行结果。
+package learn
 
 import (
 	"context"

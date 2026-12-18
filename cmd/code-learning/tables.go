@@ -1,4 +1,4 @@
-// Package main 将项目和主题列表显示为终端表格。
+// 文件功能：计算终端列宽并将项目和主题渲染为表格。
 package main
 
 import (
@@ -80,6 +80,7 @@ func projectTableColumnWidths(writer io.Writer, projects []model.Project) []int 
 	if language > 16 {
 		language = 16
 	}
+	// 扣除边框和空格后分配列宽。当前设计允许比终端多 20 列，窄终端可能自动折行。
 	available := terminalColumnWidth(writer) - 13 // 四列的边框和内边距。
 	if available < id+6+4+4 {
 		available = id + 6 + 4 + 4
@@ -120,6 +121,7 @@ func writeTopicList(writer io.Writer, topics []model.Topic, projectPaths map[str
 		_, err := fmt.Fprintln(writer, "没有符合条件的学习主题。")
 		return err
 	}
+	// 先按显示列数计算宽度，再分别换行。每条主题可能占多行，所有列共用同一行号。
 	widths := topicTableColumnWidths(writer, topics)
 	var output strings.Builder
 	writeTopicTableBorder(&output, widths)
@@ -294,6 +296,7 @@ func writeTopicTableLinkedRow(output *strings.Builder, cells [][]string, widths 
 			value = cells[column][line]
 		}
 		output.WriteString("| ")
+		// OSC 8 转义序列让终端将可见文本显示为文件链接，转义字符不占显示列宽。
 		if column == len(widths)-1 && link != "" && value != "" {
 			output.WriteString("\x1b]8;;" + link + "\x1b\\" + value + "\x1b]8;;\x1b\\")
 		} else {
@@ -321,6 +324,7 @@ func wrapTopicTableCell(value string, width int) []string {
 		currentWidth = 0
 	}
 	for _, word := range words {
+		// 超出列宽的单词先按字符拆分，再将片段放入当前行。中文字符通常占两列。
 		parts := splitTopicTableWord(word, width)
 		for index, part := range parts {
 			partWidth := topicTableDisplayWidth(part)

@@ -13,6 +13,7 @@ Code Learning 是 Go 本地命令行工具，用 SQLite 管理多个项目各自
 - 数据库文件由 `.gitignore` 排除；项目清单需由既有 SQLite 数据提供。
 - 学习流程使用本机 Qwen 配置：复制 `config/qwen.example.json` 为 `config/qwen.local.json` 并填写 Token Plan 密钥；默认 `mode` 为 `deep`，模型名称和 `temperature` 均可在该文件中调整。本地配置不会纳入 Git。
 - 学习项目源码：`./dist/code-learning learn /项目/绝对路径`；首次运行会按目录名和项目语言自动登记，之后复用该项目记录。Go 项目的新示例在写入前编译，存在源码错误时由 Qwen 尝试修复一次；通过后将材料写入项目根目录的 `code-learning/`。该检查不会运行示例。
+- 分析项目：`./dist/code-learning analyze /项目/绝对路径`；按 `Documents/SDD/standards/` 中的 SDD、代码注释和 Go/Python 标准生成中文项目导读，并重生成项目自有源码注释。生成结果先存入 SQLite，再同步到项目；相同源码与标准会复用快照。详情见 [Analyze 流程总览](Documents/SDD/specs/analyze.md)、[SDD 阶段](Documents/SDD/specs/analyze-sdd.md)和[源码注释阶段](Documents/SDD/specs/analyze-comment.md)。
 
 ## 项目资料
 
@@ -20,4 +21,33 @@ Code Learning 是 Go 本地命令行工具，用 SQLite 管理多个项目各自
 - [SDD 文档入口](Documents/SDD/README.md)
 - [clean 命令规格](Documents/SDD/specs/clean.md)
 - [Learn 工作流规格](Documents/SDD/specs/learning-workflow.md)
+- [Analyze 流程总览](Documents/SDD/specs/analyze.md)
+- [Analyze SDD 规格](Documents/SDD/specs/analyze-sdd.md)
+- [Analyze comment 规格](Documents/SDD/specs/analyze-comment.md)
+
+# 快速开始
+
+在项目根目录运行以下命令查看 CLI 用法：
+
+```bash
+go run ./cmd/code-learning --help
+```
+
+对一个 Go 项目执行首次学习时，传入目标项目的绝对路径：
+
+```bash
+go run ./cmd/code-learning learn /绝对路径/目标项目
+```
+
+分析项目结构并生成 SDD 导读与源码注释：
+
+```bash
+go run ./cmd/code-learning analyze /绝对路径/目标项目
+```
+
+例如学习当前项目：
+
+```bash
+go run ./cmd/code-learning learn /Users/wecash/go/code-learning
+```
 

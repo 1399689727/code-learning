@@ -13,8 +13,9 @@
 
 ## 用户级标准
 
-- [SDD standard](/Users/wecash/.codex/standards/SDD%20standard.md)
-- [Go project standard](/Users/wecash/.codex/standards/Go%20project%20standard.md)
-- [Code comment](/Users/wecash/.codex/standards/Code%20comment.md)
+- [SDD standard](Documents/SDD/standards/SDD%20standard.md)
+- [Go project standard](Documents/SDD/standards/Go%20project%20standard.md)
+- [Python project standard](Documents/SDD/standards/Python%20project%20standard.md)
+- [Code comment](Documents/SDD/standards/Code%20comment.md)
 
 - [Logging standard](/Users/wecash/.codex/standards/Logging%20standard.md)

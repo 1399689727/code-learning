@@ -24,14 +24,18 @@ const (
 	CommandLearn             Command = "learn"
 	CommandClean             Command = "clean"
 	CommandProjects          Command = "projects"
+	CommandAnalyze           Command = "analyze"
+	CommandAnalyzeSDD        Command = "analyze-sdd"
+	CommandAnalyzeComment    Command = "analyze-comment"
 )
 
 // CommandOptions 保存检查通过的命令、参数和选项。
 type CommandOptions struct {
-	Command Command
-	Args    []string
-	All     bool
-	Debug   bool
+	Command     Command
+	Args        []string
+	All         bool
+	Debug       bool
+	AnalyzeMode string
 }
 
 // UnknownCommandError 表示用户输入的命令不存在。
@@ -115,6 +119,22 @@ func parseCommandArgs(args []string) (CommandOptions, error) {
 			return CommandOptions{}, errors.New("用法: code-learning clean <项目绝对路径>")
 		}
 		return CommandOptions{Command: CommandClean, Args: rest}, nil
+	case "analyze":
+		if len(rest) != 1 || strings.TrimSpace(rest[0]) == "" {
+			return CommandOptions{}, errors.New("用法: code-learning analyze <项目绝对路径>")
+		}
+		return CommandOptions{Command: CommandAnalyze, Args: rest, AnalyzeMode: "full"}, nil
+	case "analyze-sdd", "analyze-comment":
+		if len(rest) != 1 || strings.TrimSpace(rest[0]) == "" {
+			return CommandOptions{}, fmt.Errorf("用法: code-learning %s <项目绝对路径>", name)
+		}
+		mode := "sdd"
+		command := CommandAnalyzeSDD
+		if name == "analyze-comment" {
+			mode = "comment"
+			command = CommandAnalyzeComment
+		}
+		return CommandOptions{Command: command, Args: rest, AnalyzeMode: mode}, nil
 	case "projects":
 		if len(rest) == 0 {
 			return CommandOptions{Command: CommandProjects}, nil

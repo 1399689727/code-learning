@@ -120,8 +120,69 @@ CREATE TABLE IF NOT EXISTS learning_materials (
 	UNIQUE(topic_id, kind, project_relative_path),
 	UNIQUE(topic_id, kind, position)
 );
+CREATE TABLE IF NOT EXISTS analysis_runs (
+	run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+	project_id INTEGER NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+	stage TEXT NOT NULL DEFAULT 'full',
+	language TEXT NOT NULL,
+	standards_hash TEXT NOT NULL,
+	input_hash TEXT NOT NULL,
+	created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS analysis_artifacts (
+	artifact_id INTEGER PRIMARY KEY AUTOINCREMENT,
+	run_id INTEGER NOT NULL REFERENCES analysis_runs(run_id) ON DELETE CASCADE,
+	project_relative_path TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('sdd', 'source')),
+	input_hash TEXT NOT NULL,
+	before_content TEXT NOT NULL,
+	after_content TEXT NOT NULL,
+	before_hash TEXT NOT NULL,
+	after_hash TEXT NOT NULL,
+	UNIQUE(run_id, project_relative_path)
+);
+CREATE TABLE IF NOT EXISTS analysis_checkpoints (
+	checkpoint_id INTEGER PRIMARY KEY AUTOINCREMENT,
+	project_id INTEGER NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+	standards_hash TEXT NOT NULL,
+	stage TEXT NOT NULL CHECK (stage IN ('sdd', 'source')),
+	unit_key TEXT NOT NULL,
+	input_hash TEXT NOT NULL,
+	content TEXT NOT NULL,
+	content_hash TEXT NOT NULL,
+	updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	UNIQUE(project_id, standards_hash, stage, unit_key)
+);
+CREATE TABLE IF NOT EXISTS analysis_attempts (
+	attempt_id INTEGER PRIMARY KEY AUTOINCREMENT,
+	project_id INTEGER NOT NULL REFERENCES projects(project_id) ON DELETE CASCADE,
+	mode TEXT NOT NULL CHECK (mode IN ('full', 'sdd', 'comment')),
+	stage TEXT NOT NULL,
+	status TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'failed', 'cancelled', 'interrupted')),
+	completed INTEGER NOT NULL DEFAULT 0,
+	total INTEGER NOT NULL DEFAULT 0,
+	standards_hash TEXT NOT NULL DEFAULT '',
+	input_hash TEXT NOT NULL DEFAULT '',
+	error_summary TEXT NOT NULL DEFAULT '',
+	run_id INTEGER REFERENCES analysis_runs(run_id) ON DELETE SET NULL,
+	started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	finished_at TEXT NOT NULL DEFAULT '',
+	process_id INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS analysis_repair_events (
+	repair_event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+	attempt_id INTEGER NOT NULL REFERENCES analysis_attempts(attempt_id) ON DELETE CASCADE,
+	sequence INTEGER NOT NULL CHECK (sequence > 0),
+	action TEXT NOT NULL,
+	status TEXT NOT NULL CHECK (status IN ('completed', 'failed')),
+	exit_code INTEGER NOT NULL,
+	error_summary TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	UNIQUE(attempt_id, sequence)
+);
 CREATE INDEX IF NOT EXISTS idx_topics_learned_title ON topics(learned, title);
 CREATE INDEX IF NOT EXISTS idx_learning_materials_topic_kind ON learning_materials(topic_id, kind, position);
+CREATE INDEX IF NOT EXISTS idx_analysis_checkpoints_project ON analysis_checkpoints(project_id, standards_hash, stage);
 `
 	for _, statement := range strings.Split(schema, ";\n") {
 		if strings.TrimSpace(statement) == "" {
@@ -133,6 +194,12 @@ CREATE INDEX IF NOT EXISTS idx_learning_materials_topic_kind ON learning_materia
 	}
 	if err := s.renameLegacyProjectColumn(); err != nil {
 		return fmt.Errorf("迁移主题项目外键列失败: %w", err)
+	}
+	if err := s.ensureAnalysisAttemptProcessID(); err != nil {
+		return fmt.Errorf("迁移 Analyze 执行记录失败: %w", err)
+	}
+	if err := s.ensureAnalysisRunStage(); err != nil {
+		return fmt.Errorf("迁移 Analyze 阶段字段失败: %w", err)
 	}
 	rows, err := s.db.Query(`PRAGMA table_info(cli_settings)`)
 	if err != nil {

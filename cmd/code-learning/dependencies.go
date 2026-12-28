@@ -11,12 +11,15 @@ import (
 
 	"go.uber.org/zap"
 
+	"code-learning/internal/adapters/codegraphy"
 	"code-learning/internal/adapters/learningmaterials"
 	"code-learning/internal/adapters/localfs"
+	"code-learning/internal/adapters/projectanalysis"
 	"code-learning/internal/adapters/projectcontext"
 	"code-learning/internal/adapters/qwen"
 	"code-learning/internal/adapters/sqlite"
 	"code-learning/internal/app"
+	"code-learning/internal/app/analyze"
 	"code-learning/internal/app/coderepair"
 	"code-learning/internal/app/fix"
 	"code-learning/internal/app/learn"
@@ -44,6 +47,7 @@ func (f lazyCodeFixer) FixCode(ctx context.Context, root, dependencies string, t
 func buildDependencies(logger *zap.SugaredLogger) dependencies {
 	root := projectRoot()
 	databasePath := filepath.Join(root, "code-learning.db")
+	modelConfigPath := qwenConfigPath()
 	files := localfs.OS{}
 	// 保存延迟执行的函数。命令选中后才打开数据库或加载模型配置。
 	return dependencies{
@@ -60,12 +64,12 @@ func buildDependencies(logger *zap.SugaredLogger) dependencies {
 		fix: func(ctx context.Context, topicID string) (fix.FixResult, error) {
 			return withSQLiteStore(databasePath, logger, "fix", nil, func(store *sqlite.Store) (fix.FixResult, error) {
 				materialService := learningmaterials.Service{}
-				return (fix.Fixer{Store: store, Files: materialService, Repairer: coderepair.CodeRepairer{Checker: materialService, Model: lazyCodeFixer{filepath.Join(root, "config", "qwen.local.json")}}}).Fix(ctx, topicID)
+				return (fix.Fixer{Store: store, Files: materialService, Repairer: coderepair.CodeRepairer{Checker: materialService, Model: lazyCodeFixer{modelConfigPath}}}).Fix(ctx, topicID)
 			})
 		},
 		learn: func(ctx context.Context, projectPath string) (learn.LearningRunResult, error) {
 			return withSQLiteStore(databasePath, logger, "learn", nil, func(store *sqlite.Store) (learn.LearningRunResult, error) {
-				configPath := filepath.Join(root, "config", "qwen.local.json")
+				configPath := modelConfigPath
 				configStarted := time.Now()
 				config, err := qwen.LoadConfig(configPath)
 				if err != nil {
@@ -94,6 +98,63 @@ func buildDependencies(logger *zap.SugaredLogger) dependencies {
 				return learner.Learn(ctx, projectPath)
 			})
 		},
+		analyze: func(ctx context.Context, projectPath, mode string, onProgress func(analyze.Progress)) (analyze.Result, error) {
+			return withSQLiteStore(databasePath, logger, "analyze", nil, func(store *sqlite.Store) (analyze.Result, error) {
+				config, err := qwen.LoadConfig(modelConfigPath)
+				if err != nil {
+					return analyze.Result{}, err
+				}
+				client, err := qwen.NewClient(config)
+				if err != nil {
+					return analyze.Result{}, err
+				}
+				return (analyze.Service{Agent: client, Store: store, Sources: projectanalysis.Tools{}, Graph: codegraphy.Service{Runner: codegraphy.OSRunner{}, Repairer: client}, Languages: projectcontext.Service{Logger: logger}, StandardsDir: config.StandardsDir, AnnotationWorkers: 2, OnProgress: onProgress}).RunMode(ctx, projectPath, analyze.Stage(mode))
+			})
+		},
+	}
+}
+
+// qwenConfigPath 从当前仓库读取 Qwen 配置；仓库定位失败时回退到中央数据目录。
+func qwenConfigPath() string {
+	workingDirectory, _ := os.Getwd()
+	executable, _ := os.Executable()
+	fallback := filepath.Join(projectRoot(), "config", "qwen.local.json")
+	return resolveQwenConfigPath(workingDirectory, executable, fallback)
+}
+
+// resolveQwenConfigPath 依次检查工作目录和可执行文件目录的父级仓库。
+func resolveQwenConfigPath(workingDirectory, executable, fallback string) string {
+	starts := []string{workingDirectory}
+	if executable != "" {
+		starts = append(starts, filepath.Dir(executable))
+	}
+	for _, start := range starts {
+		if root, ok := findQwenConfigRoot(start); ok {
+			return filepath.Join(root, "config", "qwen.local.json")
+		}
+	}
+	return fallback
+}
+
+// findQwenConfigRoot 沿父目录查找带示例配置的 Code Learning 仓库。
+func findQwenConfigRoot(start string) (string, bool) {
+	if start == "" {
+		return "", false
+	}
+	current, err := filepath.Abs(start)
+	if err != nil {
+		return "", false
+	}
+	for {
+		marker := filepath.Join(current, "config", "qwen.example.json")
+		if info, err := os.Stat(marker); err == nil && !info.IsDir() {
+			return current, true
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return "", false
+		}
+		current = parent
 	}
 }
 
@@ -121,17 +182,27 @@ func withSQLiteStore[T any](databasePath string, logger *zap.SugaredLogger, even
 	return operation(store)
 }
 
-// projectRoot 返回中央数据库和配置文件所在的目录。
+// projectRoot 返回中央数据库所在目录。
 func projectRoot() string {
 	if root := strings.TrimSpace(os.Getenv("CODE_LEARNING_HOME")); root != "" {
+		if absolute, err := filepath.Abs(root); err == nil {
+			return absolute
+		}
 		return root
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		return filepath.Join(home, "code-learning")
 	}
 	if executable, err := os.Executable(); err == nil && filepath.Base(filepath.Dir(executable)) == "dist" {
-		return filepath.Dir(filepath.Dir(executable))
+		root := filepath.Dir(filepath.Dir(executable))
+		if absolute, err := filepath.Abs(root); err == nil {
+			return absolute
+		}
+		return root
 	}
-	workingDirectory, _ := os.Getwd()
+	workingDirectory, err := os.Getwd()
+	if err != nil {
+		return "."
+	}
 	return workingDirectory
 }

@@ -3,10 +3,70 @@ package ports
 
 import (
 	"context"
+	"fmt"
 	"os"
 
 	"code-learning/internal/model"
 )
+
+// UnresolvedGraphNodeError 表示项目图索引中没有找到节点的精确定义。
+type UnresolvedGraphNodeError struct {
+	Node string
+}
+
+// Error 返回无法解析的项目图节点名称。
+func (err UnresolvedGraphNodeError) Error() string {
+	return "CodeGraphy 没有找到节点 " + err.Node + " 的精确定义"
+}
+
+// GraphNodeDetail 保存 CodeGraphy 对一个精确节点返回的内容。
+type GraphNodeDetail struct {
+	NodeID  string
+	Content string
+}
+
+// SourceTokenMismatchError 保存非注释 token 首个差异的位置和类型，不包含 token 原文。
+type SourceTokenMismatchError struct {
+	Index           int
+	BeforeKind      string
+	AfterKind       string
+	BeforeLine      int
+	BeforeColumn    int
+	AfterLine       int
+	AfterColumn     int
+	DifferenceCount int
+}
+
+// Error 返回不暴露源码 token 内容的差异摘要。
+func (err *SourceTokenMismatchError) Error() string {
+	return fmt.Sprintf("生成的 Go 源码改变了非注释 token：第 %d 个 token 不同，原文件 %s（%d:%d），生成文件 %s（%d:%d），共 %d 个位置差异", err.Index, err.BeforeKind, err.BeforeLine, err.BeforeColumn, err.AfterKind, err.AfterLine, err.AfterColumn, err.DifferenceCount)
+}
+
+// ModelRequestTimeoutError 表示 Qwen HTTP 客户端自身达到配置超时，且调用方 context 仍有效。
+type ModelRequestTimeoutError struct {
+	Operation     string
+	TimeoutSecond int
+}
+
+// Error 返回不包含请求正文或凭据的模型请求超时摘要。
+func (err *ModelRequestTimeoutError) Error() string {
+	return fmt.Sprintf("请求千问 agent %s 超过配置超时 %d 秒", err.Operation, err.TimeoutSecond)
+}
+
+// ModelOutputTruncatedError 保存模型输出达到长度上限时的安全元数据。
+type ModelOutputTruncatedError struct {
+	Operation    string
+	FinishReason string
+	InputBytes   int
+	InputLines   int
+	OutputBytes  int
+	OutputLines  int
+}
+
+// Error 返回不含请求或响应正文的截断诊断。
+func (err *ModelOutputTruncatedError) Error() string {
+	return fmt.Sprintf("千问 agent %s 输出被截断：finish_reason=%s，输入约 %d 字节/%d 行，输出约 %d 字节/%d 行", err.Operation, err.FinishReason, err.InputBytes, err.InputLines, err.OutputBytes, err.OutputLines)
+}
 
 // ProjectCleaner 提供清理项目记录所需的查询、事务删除和资源关闭能力。
 type ProjectCleaner interface {

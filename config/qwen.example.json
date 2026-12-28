@@ -1,5 +1,6 @@
 {
   "base_url": "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1",
+  "standards_dir": "../Documents/SDD/standards",
   "mode": "deep",
   "deep_model": "qwen4-max",
   "quick_model": "qwen3.8-flash",
@@ -9,5 +10,9 @@
     "international": "",
     "china": ""
   },
-  "timeout_seconds": 300
+  "timeout_seconds": 300,
+  "analysis_max_requests_per_file": 3,
+  "analysis_correction_max_request_bytes": 131072,
+  "analysis_temperature": 0,
+  "analysis_max_output_tokens": 65536
 }

@@ -15,6 +15,7 @@ import (
 	"go.uber.org/zap"
 
 	"code-learning/internal/app"
+	"code-learning/internal/app/analyze"
 	"code-learning/internal/app/fix"
 	"code-learning/internal/app/learn"
 	"code-learning/internal/model"
@@ -54,6 +55,7 @@ type dependencies struct {
 	clean         func(string) (app.CleanResult, error)
 	loadMaterials func(string, app.MaterialGroup) ([]app.LearningMaterial, error)
 	learn         func(context.Context, string) (learn.LearningRunResult, error)
+	analyze       func(context.Context, string, string, func(analyze.Progress)) (analyze.Result, error)
 	fix           func(context.Context, string) (fix.FixResult, error)
 }
 
@@ -233,6 +235,8 @@ func runCommand(options CommandOptions, stdin io.Reader, stdout, stderr io.Write
 		return err
 	case CommandLearn:
 		return runLearn(options.Args, stdin, stdout, dependencies)
+	case CommandAnalyze, CommandAnalyzeSDD, CommandAnalyzeComment:
+		return runAnalyze(options.Args, options.AnalyzeMode, stdout, stderr, dependencies)
 	case CommandClean:
 		return runCleanWith(options.Args, stdout, dependencies)
 	case CommandProjects:
@@ -244,6 +248,91 @@ func runCommand(options CommandOptions, stdin io.Reader, stdout, stderr io.Write
 		return writeProjectList(stdout, projects)
 	}
 	return fmt.Errorf("未处理的应用命令 %q", options.Command)
+}
+
+func runAnalyze(args []string, mode string, stdout, stderr io.Writer, dependencies dependencies) error {
+	if len(args) != 1 {
+		return errors.New("Analyze 命令必须指定一个项目绝对路径")
+	}
+	if dependencies.analyze == nil {
+		return errors.New("Analyze 功能未配置")
+	}
+	result, err := dependencies.analyze(context.Background(), args[0], mode, func(progress analyze.Progress) {
+		stage := "SDD 文档"
+		if progress.Stage == "source" {
+			stage = "源码注释"
+		} else if progress.Stage == "codegraphy" {
+			stage = "CodeGraphy 检查与修复"
+		}
+		if progress.Stage == "sdd" || progress.Stage == "codegraphy" || progress.Completed == 0 || progress.Completed%10 == 0 || progress.Completed == progress.Total {
+			_, _ = fmt.Fprintf(stderr, "Analyze 进度：%s %d/%d", stage, progress.Completed, progress.Total)
+			if progress.Reused > 0 {
+				_, _ = fmt.Fprintf(stderr, "（本次复用检查点 %d 项）", progress.Reused)
+			}
+			if progress.Action != "" {
+				_, _ = fmt.Fprintf(stderr, "  动作 %s", progress.Action)
+			}
+			if progress.Message != "" {
+				_, _ = fmt.Fprintf(stderr, "  %s", progress.Message)
+			}
+			if progress.Path != "" {
+				_, _ = fmt.Fprintf(stderr, "  %s", progress.Path)
+			}
+			_, _ = fmt.Fprintln(stderr)
+		}
+	})
+	if err != nil && result.Run.ID == 0 && len(result.Failures) == 0 {
+		return err
+	}
+	if len(result.Failures) > 0 {
+		for _, failure := range result.Failures {
+			if _, writeErr := fmt.Fprintf(stdout, "同步失败: %s\n", failure); writeErr != nil {
+				return writeErr
+			}
+		}
+	}
+	documents, sources := 0, 0
+	for _, artifact := range result.Run.Artifacts {
+		if artifact.Kind == "sdd" {
+			documents++
+		} else if artifact.Kind == "source" {
+			sources++
+		}
+	}
+	if _, writeErr := fmt.Fprintf(stdout, "Analyze 项目: %s\n语言: %s\n运行记录: %d\n源码文件: %d\n跳过文件: %d\nSDD 文档: %d\n源码注释文件: %d\n", result.Run.ProjectName, result.Run.Language, result.Run.ID, sources, result.Skipped, documents, sources); writeErr != nil {
+		return writeErr
+	}
+	if result.Backup != "" {
+		if _, writeErr := fmt.Fprintf(stdout, "旧 SDD 目录备份: %s\n", result.Backup); writeErr != nil {
+			return writeErr
+		}
+	}
+	for _, artifact := range result.Run.Artifacts {
+		if _, writeErr := fmt.Fprintf(stdout, "变更: %s  %s\n", artifact.Path, analysisArtifactSummary(artifact)); writeErr != nil {
+			return writeErr
+		}
+	}
+	for _, path := range result.Synced {
+		if _, writeErr := fmt.Fprintf(stdout, "已同步: %s\n", path); writeErr != nil {
+			return writeErr
+		}
+	}
+	return err
+}
+
+// analysisArtifactSummary 根据快照前后正文给出单文件变更摘要。
+func analysisArtifactSummary(artifact model.AnalysisArtifact) string {
+	kind := "源码注释"
+	if artifact.Kind == "sdd" {
+		kind = "SDD 文档"
+	}
+	if artifact.BeforeHash == artifact.AfterHash {
+		return "内容无变化（" + kind + "）"
+	}
+	if artifact.Before == "" {
+		return "新增 " + kind
+	}
+	return "更新 " + kind
 }
 
 // runLearn 按项目路径启动学习流程；Qwen 在程序内部使用，不需要用户作为参数传入。
@@ -450,6 +539,9 @@ func printHelp(writer io.Writer) error {
 
 项目操作:
   code-learning learn <项目绝对路径>                           生成学习材料
+  code-learning analyze <项目绝对路径>                         顺序生成项目 SDD 和源码注释
+  code-learning analyze-sdd <项目绝对路径>                     只生成项目 SDD
+  code-learning analyze-comment <项目绝对路径>                 只生成源码注释
   code-learning clean <项目绝对路径>                           清理项目学习材料及中央登记
 
 全局选项:

@@ -10,7 +10,7 @@
 | --- | --- |
 | main.go | 启动程序，调用命令处理并设置退出状态。 |
 | command.go | 解析命令名称和选项，生成命令参数供分派使用。 |
-| commands.go | 分派命令，处理默认选择、主题查询和结果输出。 |
+| commands.go | 分派命令，处理默认选择、主题查询、Analyze 结果和输出。 |
 | dependencies.go | 组装 SQLite、千问和文件服务，管理数据库连接。 |
 | material_commands.go | 读取并输出指南和示例正文。 |
 | open_example.go | 校验主题材料的本地路径，生成文件 URL。 |
@@ -19,6 +19,7 @@
 | default_project_test.go | 验证默认项目、主题及命令行为。 |
 | example_paths_test.go | 验证材料路径和表格链接。 |
 | output_test.go | 验证终端输出错误的传递。 |
+| analyze_cli_test.go | 验证 Analyze 参数、帮助、Qwen 配置定位、逐文件摘要和 SDD 备份输出。 |
 
 ## 应用包 `internal/app`
 
@@ -30,6 +31,17 @@
 | material_reader.go | 从 SQLite 读取主题材料快照，按主题或项目返回正文。 |
 | project_guide.go | 使用项目、主题和指南快照拼装 Markdown，供 guide 展示及 learn 保存。 |
 | logging.go | 记录阶段开始、结束、耗时和错误类型。 |
+
+## 项目分析包 `internal/app/analyze`
+
+包协调 Analyze 的标准输入、结构化模型请求、源码校验、SQLite 快照和项目副本同步。
+
+| 文件 | 用途与结果去向 |
+| --- | --- |
+| analyze.go | 校验项目和源码引用，加载标准，单次完整源码请求生成 SDD、有限并发注释并保存阶段检查点；完整快照提交后备份旧 SDD 并重建新目录。 |
+| correction.go | 统一纠正循环：请求预算、失败候选内存反馈、注释列表组装、checkpoint 和快照提交前源码 hash 核验。 |
+| analyze_test.go | 验证成功写入、幂等复用、源码变化重生成、语言识别、旧 SDD 目录备份和纠正预算边界。 |
+| comment_stability_test.go | 验证大文件注释列表组装、截断预算、混合错误共用预算和注释期间源码并发修改拒绝。 |
 
 ## 学习包 `internal/app/learn`
 
@@ -69,6 +81,7 @@
 | 文件 | 用途与结果去向 |
 | --- | --- |
 | ports.go | 声明各用例使用的接口，供应用和适配器实现之间约定调用。 |
+| annotation.go | 在内存中传递单次注释请求的候选与纠正反馈，不参与日志或数据库序列化。 |
 
 ## 数据包 `internal/model`
 
@@ -77,6 +90,7 @@
 | 文件 | 用途与结果去向 |
 | --- | --- |
 | model.go | 定义项目、主题、计划、材料和修复请求结果。 |
+| analysis.go | 定义 Analyze 的文档、源码、注释决策、检查点、文件快照和运行数据。 |
 
 ## 数据库适配器 `internal/adapters/sqlite`
 
@@ -85,6 +99,10 @@
 | 文件 | 用途与结果去向 |
 | --- | --- |
 | store.go | 打开数据库、管理表结构、查询及事务写入。 |
+| analysis.go | 保存 Analyze 运行和文件 before/after 快照，读取最近运行以复用或重放。 |
+| analysis_checkpoints.go | 保存、读取已校验的 Analyze 阶段检查点，供中断后续跑。 |
+| analysis_attempts.go | 保存 Analyze 执行历史、阶段进度和脱敏 CodeGraphy 修复事件。 |
+| analysis_test.go | 验证快照正文读取和项目删除级联。 |
 | clean_factory.go | 为清理流程创建只读预检或可写连接。 |
 
 ## 模型适配器 `internal/adapters/qwen`
@@ -93,11 +111,29 @@
 
 | 文件 | 用途与结果去向 |
 | --- | --- |
-| config.go | 读取并校验本地配置，选择模型和密钥。 |
-| client.go | 创建客户端并发送模型请求。 |
-| agents.go | 定义规划和生成请求的 JSON Schema，解析工具调用结果。 |
+| config.go | 读取并校验本地配置，选择模型和密钥；comment 阶段独立温度和显式输出上限默认值。 |
+| client.go | 创建客户端并发送模型请求，关闭 SDK 隐式重试。 |
+| agents.go | 定义规划和生成请求的 JSON Schema，解析工具调用结果；按请求 profile 设置温度和输出上限。 |
+| analyze.go | 定义 Analyze 的 SDD 路径、源码引用及注释列表结构化请求契约；comment 请求携带行号源码、低随机度和显式输出上限。 |
+| annotation_correction.go | 在 HTTP 边界计量纠正请求字节预算，超限时用可无损重建差异，失败候选仅留内存。 |
 | fix.go | 汇总编译诊断与源码，请求模型修复示例。 |
-| client_test.go | 验证配置与客户端请求行为。 |
+| client_test.go | 验证配置、客户端请求行为、comment 参数 profile 和截断安全诊断。 |
+| annotation_correction_test.go | 验证纠正字节预算、无损差异重建、响应隔离、无隐式重试和配置默认值/边界。 |
+
+## 项目分析适配器 `internal/adapters/projectanalysis`
+
+包提供 Analyze 用例使用的 Go/Python 项目扫描、token 校验和安全写回能力。
+
+| 文件 | 用途与结果去向 |
+| --- | --- |
+| source.go | 跳过依赖和生成文件，读取源码，校验非注释 token，并原子替换项目内文件。 |
+| comment_insert.go | 把模型注释列表确定性组装进源码：行号插入/替换、缩进对齐、指令/许可证/cgo/docstring 保护。 |
+| sdd_tree.go | 将旧 SDD 目录 rename 到同级时间戳备份，并从 SQLite 快照重建新目录。 |
+| references.go | 用 Go/Python AST 校验 SDD 源码引用符号。 |
+| source_test.go | 验证扫描排除、Go/Python token 与 docstring 保留、符号链接边界。 |
+| comment_insert_test.go | 验证插入/替换、缩进、多条目排序、保护规则、docstring 防降级和代码逐字保留。 |
+| sdd_tree_test.go | 验证目录备份、快照匹配、替换和符号链接安全边界。 |
+| references_test.go | 验证 Go/Python 源码符号存在性。 |
 
 ## 材料适配器 `internal/adapters/learningmaterials`
 

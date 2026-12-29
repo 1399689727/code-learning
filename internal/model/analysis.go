@@ -30,6 +30,39 @@ type AnalysisDocument struct {
 	SourceLocations []string `json:"source_locations"`
 }
 
+// AnalysisReferenceIssue 描述一条未通过源码校验的 SDD 来源引用。
+type AnalysisReferenceIssue struct {
+	DocumentPath    string `json:"document_path"`
+	DocumentContent string `json:"document_content"`
+	Original        string `json:"original_location"`
+	Reason          string `json:"reason"`
+}
+
+// AnalysisSymbolEvidence 保存源码或 CodeGraphy 对符号定义的可核查证据。
+type AnalysisSymbolEvidence struct {
+	Source   string `json:"source"`
+	ID       string `json:"id,omitempty"`
+	Path     string `json:"path"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	Receiver string `json:"receiver,omitempty"`
+	Line     int    `json:"line,omitempty"`
+	Excerpt  string `json:"excerpt,omitempty"`
+}
+
+// AnalysisReferenceCorrection 保存 Qwen 针对一条错误来源引用给出的修正。
+type AnalysisReferenceCorrection struct {
+	DocumentPath string `json:"document_path"`
+	Original     string `json:"original_location"`
+	Corrected    string `json:"corrected_location"`
+}
+
+// AnalysisReferenceCorrections 保存一次引用纠正请求的完整结果。
+type AnalysisReferenceCorrections struct {
+	ProjectPath string                        `json:"project_path"`
+	Corrections []AnalysisReferenceCorrection `json:"corrections"`
+}
+
 // AnalysisSource 保存单个源码文件组装后的完整注释版本。
 // Path 必须与请求中的项目相对路径一致；Content 由 Go 校验非注释代码后才可持久化。
 type AnalysisSource struct {

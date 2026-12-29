@@ -31,6 +31,23 @@ func TestRemovedTopicAddCommand(t *testing.T) {
 	}
 }
 
+// TestLearnCleanCommandAndHiddenCleanAlias 验证 learn-clean 为公开入口且 clean 仍能兼容。
+func TestLearnCleanCommandAndHiddenCleanAlias(t *testing.T) {
+	for _, name := range []string{"learn-clean", "clean"} {
+		options, err := ParseArgs([]string{name, "sample"})
+		if err != nil || options.Command != CommandLearnClean || options.Args[0] != "sample" {
+			t.Errorf("ParseArgs(%q) = %+v, %v", name, options, err)
+		}
+	}
+	var help bytes.Buffer
+	if err := printHelp(&help); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(help.String(), "code-learning learn-clean ") || strings.Contains(help.String(), "code-learning clean <") {
+		t.Fatalf("help must show learn-clean and hide clean alias: %s", help.String())
+	}
+}
+
 // runClean 为清理命令测试创建本地文件操作。
 func runClean(args []string, stdout io.Writer) error {
 	databaseRoot := os.Getenv("CODE_LEARNING_HOME")
@@ -38,7 +55,23 @@ func runClean(args []string, stdout io.Writer) error {
 	dependencies := dependencies{clean: func(projectPath string) (app.CleanResult, error) {
 		return cleaner.CleanProject(filepath.Join(databaseRoot, "code-learning.db"), projectPath)
 	}}
-	return runCleanWith(args, stdout, dependencies)
+	return runCommandLine("learn-clean", args, stdout, dependencies)
+}
+
+// runLegacyClean 验证旧 clean 名称仍作为隐藏兼容入口工作。
+func runLegacyClean(args []string, stdout io.Writer) error {
+	databaseRoot := os.Getenv("CODE_LEARNING_HOME")
+	cleaner := app.Cleaner{Stores: sqlite.Factory{}, Files: localfs.OS{}}
+	dependencies := dependencies{clean: func(projectPath string) (app.CleanResult, error) {
+		return cleaner.CleanProject(filepath.Join(databaseRoot, "code-learning.db"), projectPath)
+	}}
+	return runCommandLine("clean", args, stdout, dependencies)
+}
+
+// runCommandLine 通过正式 CLI 解析和分派一个清理命令。
+func runCommandLine(command string, args []string, stdout io.Writer, dependencies dependencies) error {
+	commandArgs := append([]string{command}, args...)
+	return run(commandArgs, strings.NewReader(""), stdout, io.Discard, dependencies)
 }
 
 // TestRunCleanRemovesOnlySelectedProject 检查清理只删除指定项目目录和记录，并保留其他项目。
@@ -53,25 +86,49 @@ func TestRunCleanRemovesOnlySelectedProject(t *testing.T) {
 	addCleanTestTopic(t, store, "target", "待学习主题", false)
 	addCleanTestTopic(t, store, "target", "已学会主题", true)
 	addCleanTestTopic(t, store, "other", "保留主题", false)
+	if err := store.SetDefaultProject("target"); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.Close(); err != nil {
 		t.Fatalf("close setup store: %v", err)
 	}
 
-	learningPath := filepath.Join(targetRoot, "code-learning", "manual", "notes.md")
+	learningRoot := filepath.Join(targetRoot, "code-learning")
+	learningPath := filepath.Join(learningRoot, "manual", "notes.md")
+	topicsPath := filepath.Join(learningRoot, "topics")
+	guidePath := filepath.Join(learningRoot, "Code_Learning.md")
 	if err := os.MkdirAll(filepath.Dir(learningPath), 0o755); err != nil {
 		t.Fatalf("create learning directory: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(topicsPath, "T0001-sample"), 0o755); err != nil {
+		t.Fatalf("create topic materials directory: %v", err)
 	}
 	if err := os.WriteFile(learningPath, []byte("user content"), 0o600); err != nil {
 		t.Fatalf("write learning content: %v", err)
 	}
+	if err := os.WriteFile(guidePath, []byte("project guide"), 0o600); err != nil {
+		t.Fatalf("write project guide: %v", err)
+	}
+	topicGuide := filepath.Join(topicsPath, "T0001-sample", "guide.md")
+	if err := os.WriteFile(topicGuide, []byte("topic guide"), 0o600); err != nil {
+		t.Fatalf("write topic guide: %v", err)
+	}
 	var output bytes.Buffer
-	if err := runClean([]string{targetRoot}, &output); err != nil {
+	if err := runLegacyClean([]string{"target"}, &output); err != nil {
 		t.Fatalf("runClean() error = %v", err)
 	}
-	if _, err := os.Lstat(filepath.Join(targetRoot, "code-learning")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("learning directory remains, stat error = %v", err)
+	if info, err := os.Lstat(learningRoot); err != nil || !info.IsDir() {
+		t.Fatalf("learning root was removed: info=%v, stat error=%v", info, err)
 	}
-	if !strings.Contains(output.String(), "删除 2 条主题") {
+	for _, removedPath := range []string{topicsPath, guidePath, topicGuide} {
+		if _, err := os.Lstat(removedPath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("learn-clean target remains at %s, stat error=%v", removedPath, err)
+		}
+	}
+	if content, err := os.ReadFile(learningPath); err != nil || string(content) != "user content" {
+		t.Fatalf("unrelated learning content changed: content=%q, error=%v", content, err)
+	}
+	if !strings.Contains(output.String(), "删除 2 条主题和材料") || !strings.Contains(output.String(), "code-learning/topics/ 和 Code_Learning.md已删除") || !strings.Contains(output.String(), "项目登记保留") {
 		t.Fatalf("output does not report deleted topics: %q", output.String())
 	}
 	store = openCleanTestStore(t, databaseRoot)
@@ -80,7 +137,7 @@ func TestRunCleanRemovesOnlySelectedProject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Projects() error = %v", err)
 	}
-	if len(projects) != 1 || projects[0].Name != "other" {
+	if len(projects) != 2 || projects[0].Name != "target" || projects[1].Name != "other" {
 		t.Fatalf("remaining projects = %+v", projects)
 	}
 	pending, err := store.List(false)
@@ -90,6 +147,49 @@ func TestRunCleanRemovesOnlySelectedProject(t *testing.T) {
 	learned, err := store.List(true)
 	if err != nil || len(learned) != 0 {
 		t.Fatalf("learned topics = %+v, error = %v", learned, err)
+	}
+	defaultProject, err := store.DefaultProject()
+	if err != nil || defaultProject != "target" {
+		t.Fatalf("default project changed: value=%q error=%v", defaultProject, err)
+	}
+	defaultTopic, err := store.DefaultTopic()
+	if err == nil || defaultTopic != "" {
+		t.Fatalf("default topic should reset after topic deletion: value=%q error=%v", defaultTopic, err)
+	}
+}
+
+// TestRunLearnCleanAcceptsProjectID 验证新 learn-clean 命令可按项目 ID 选择清理目标。
+func TestRunLearnCleanAcceptsProjectID(t *testing.T) {
+	databaseRoot := t.TempDir()
+	t.Setenv("CODE_LEARNING_HOME", databaseRoot)
+	projectRoot := createCleanTestProject(t, "target")
+	store := openCleanTestStore(t, databaseRoot)
+	registerCleanTestProject(t, store, "target", projectRoot)
+	projects, err := store.Projects()
+	if err != nil || len(projects) != 1 {
+		t.Fatalf("Projects() = %+v, error = %v", projects, err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	learningPath := filepath.Join(projectRoot, "code-learning", "keep.md")
+	if err := os.MkdirAll(filepath.Dir(learningPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(learningPath, []byte("learning data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runClean([]string{projects[0].ID}, &bytes.Buffer{}); err != nil {
+		t.Fatalf("learn-clean by project ID failed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(projectRoot, "code-learning")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("learning directory still exists: %v", err)
+	}
+	store = openCleanTestStore(t, databaseRoot)
+	defer store.Close()
+	remainingProjects, err := store.Projects()
+	if err != nil || len(remainingProjects) != 1 || remainingProjects[0].ID != projects[0].ID {
+		t.Fatalf("project registration was not retained: projects=%+v error=%v", remainingProjects, err)
 	}
 }
 
@@ -150,7 +250,7 @@ func TestRunCleanRejectsInvalidArgumentsAndPaths(t *testing.T) {
 	}
 }
 
-// TestRunCleanRemovesDatabaseRecordsWhenLearningDirectoryIsMissing 检查学习目录缺失时仍会删除项目和主题记录。
+// TestRunCleanRemovesLearningRecordsWhenDirectoryIsMissing 检查目录缺失时清学习数据并保留项目。
 func TestRunCleanRemovesDatabaseRecordsWhenLearningDirectoryIsMissing(t *testing.T) {
 	databaseRoot := t.TempDir()
 	t.Setenv("CODE_LEARNING_HOME", databaseRoot)
@@ -165,13 +265,13 @@ func TestRunCleanRemovesDatabaseRecordsWhenLearningDirectoryIsMissing(t *testing
 	if err := runClean([]string{root}, &output); err != nil {
 		t.Fatalf("runClean() error = %v", err)
 	}
-	if !strings.Contains(output.String(), "学习目录不存在") {
-		t.Fatalf("output does not report missing learning directory: %q", output.String())
+	if !strings.Contains(output.String(), "code-learning/topics/ 和 Code_Learning.md不存在") {
+		t.Fatalf("output does not report missing learning targets: %q", output.String())
 	}
 	store = openCleanTestStore(t, databaseRoot)
 	defer store.Close()
 	projects, err := store.Projects()
-	if err != nil || len(projects) != 0 {
+	if err != nil || len(projects) != 1 || projects[0].Name != "target" {
 		t.Fatalf("projects = %+v, error = %v", projects, err)
 	}
 	topics, err := store.List(false)
@@ -189,12 +289,24 @@ func TestRunCleanDoesNotInitializeDatabaseForUnregisteredProject(t *testing.T) {
 		t.Fatalf("write empty database file: %v", err)
 	}
 	root := createCleanTestProject(t, "unregistered")
-	learningFile := filepath.Join(root, "code-learning", "keep.md")
+	learningRoot := filepath.Join(root, "code-learning")
+	learningFile := filepath.Join(learningRoot, "manual", "keep.md")
+	topicsDir := filepath.Join(learningRoot, "topics")
+	guidePath := filepath.Join(learningRoot, "Code_Learning.md")
 	if err := os.MkdirAll(filepath.Dir(learningFile), 0o755); err != nil {
 		t.Fatalf("create learning directory: %v", err)
 	}
+	if err := os.MkdirAll(filepath.Join(topicsDir, "T0001-sample"), 0o755); err != nil {
+		t.Fatalf("create topic materials directory: %v", err)
+	}
 	if err := os.WriteFile(learningFile, []byte("keep"), 0o600); err != nil {
 		t.Fatalf("write learning content: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(topicsDir, "T0001-sample", "guide.md"), []byte("topic guide"), 0o600); err != nil {
+		t.Fatalf("write topic guide: %v", err)
+	}
+	if err := os.WriteFile(guidePath, []byte("project guide"), 0o600); err != nil {
+		t.Fatalf("write project guide: %v", err)
 	}
 	before, err := os.ReadFile(databasePath)
 	if err != nil {
@@ -281,6 +393,12 @@ func TestRunCleanRestoresDirectoryWhenDatabaseDeleteFails(t *testing.T) {
 	}
 	if data, err := os.ReadFile(learningFile); err != nil || string(data) != "keep" {
 		t.Fatalf("learning content was not restored: content=%q, error=%v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(topicsDir, "T0001-sample", "guide.md")); err != nil || string(data) != "topic guide" {
+		t.Fatalf("topic guide was not restored: content=%q, error=%v", data, err)
+	}
+	if data, err := os.ReadFile(guidePath); err != nil || string(data) != "project guide" {
+		t.Fatalf("project guide was not restored: content=%q, error=%v", data, err)
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {

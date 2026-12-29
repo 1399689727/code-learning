@@ -92,6 +92,30 @@ func TestLearningAgentsUseTwoStructuredCalls(t *testing.T) {
 	}
 }
 
+func TestCorrectAnalysisReferencesReturnsOnlyEvidenceBackedLocationChanges(t *testing.T) {
+	config := testConfig()
+	response := `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"fix","type":"function","function":{"name":"correct_analysis_source_references","arguments":"{\"project_path\":\"/tmp/project\",\"corrections\":[{\"document_path\":\"Documents/SDD/README.md\",\"original_location\":\"wrong.go#Run\",\"corrected_location\":\"main.go#Run\"}]}"}}]}}]}`
+	client := newClient(config, &http.Client{Timeout: 5 * time.Second, Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		body, err := io.ReadAll(request.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, expected := range []string{"correct_analysis_source_references", "wrong.go#Run", "main.go", "Run", "source_declaration_evidence", "不得改写文档正文"} {
+			if !strings.Contains(string(body), expected) {
+				t.Errorf("reference correction request missing %q", expected)
+			}
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(strings.NewReader(response))}, nil
+	})})
+	result, err := client.CorrectAnalysisReferences(context.Background(), "/tmp/project", "Go", []model.AnalysisReferenceIssue{{DocumentPath: "Documents/SDD/README.md", DocumentContent: "导读", Original: "wrong.go#Run", Reason: "文件不存在"}}, []model.AnalysisSymbolEvidence{{Source: "source", Path: "main.go", Name: "Run", Kind: "function", Line: 3}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Corrections) != 1 || result.Corrections[0].Corrected != "main.go#Run" {
+		t.Fatalf("unexpected correction response: %+v", result)
+	}
+}
+
 func TestAnalyzeAgentsUseStandardsAndStructuredReferences(t *testing.T) {
 	config := testConfig()
 	call := 0

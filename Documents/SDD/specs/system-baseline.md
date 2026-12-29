@@ -9,7 +9,7 @@
 - SQLite 是项目、主题、学习材料快照及 Analyze 文件快照的运行时数据源。数据库路径由 `CODE_LEARNING_HOME` 指定的目录决定；未设置时使用用户主目录下的 `code-learning/`。
 - Analyze 的新 SDD 输出写入目标项目 `Documents/SDD/` 根部。已有目录整体移到同级时间戳备份并保留；旧 SDD 备份不写入 SQLite。备份和新目录创建只在本次全部模型输出通过校验、SQLite 新快照提交后开始。
 - 首次打开数据库只创建 schema，不自动登记项目或主题。
-- `learn <项目绝对路径>` 接受完整绝对路径；路径有效时自动登记新项目，同一路径重复使用已有登记。
+- 项目入口共用 selector：绝对路径严格按路径解析，路径型相对值拒绝；裸值按精确项目 ID 优先、再按唯一精确项目名解析。未知 name/ID 不登记；只有 `learn`/`analyze` 的有效新绝对路径可自动登记。
 - 新项目名称取目录名，语言从项目根目录的 Go/Python 标志文件识别；无法识别、语言有歧义或名称与其他路径冲突时返回错误，不登记项目。
 - 每个主题有数据库内唯一、稳定的 ID，并且只归属一个已登记项目。
 - `topics` 使用 `project_id` 外键关联所属项目；打开旧版数据库时自动将 `origin_project_id` 重命名为 `project_id`，保留主题记录及关联值。
@@ -30,10 +30,9 @@
 - `example [主题ID]`：读取并显示主题示例；从 SQLite 快照读取；缺少快照时返回错误，参数省略时使用默认主题。
 - `search <关键词>`：按主题名称搜索，并复用主题表格输出。
 - `done [主题ID]` / `undo [主题ID]`：设置主题状态，参数省略时使用默认主题。
-- `learn <项目绝对路径>`：登记或复用项目记录，规划新主题，并按需要生成学习材料；完整流程、分支和失败副作用见 [learn 核心流程规格](learning-workflow.md)。
-- `analyze-sdd <项目绝对路径>` 生成项目 SDD；`analyze-comment <项目绝对路径>` 重生成项目源码注释；`analyze <项目绝对路径>` 顺序组合两阶段。命令和共享数据边界见 [Analyze 总览](analyze.md)，SDD 和 comment 的处理规则分别见 [SDD 规格](analyze-sdd.md)和[comment 规格](analyze-comment.md)。
+- 项目级 Learn/Analyze 命令和文件、SQLite 数据边界见 [CLI 命令指南](../../cli-commands.md)。详细生成流程分别见 [Learn 核心流程规格](learning-workflow.md)和 [Analyze 总览](analyze.md)。
 - `--debug` 是默认关闭的全局诊断选项，可置于命令和位置参数前后。开启后输出阶段、分支和耗时诊断到 stderr，不改变业务结果、数据副作用或退出状态。成功命令不输出 INFO，最终失败由 CLI 边界记录一次 ERROR。日志遵循[用户级 Logging standard](/Users/wecash/.codex/standards/Logging%20standard.md)。
-- `clean <项目绝对路径>`：清理一个已登记项目的本地学习目录、项目记录及其全部主题；边界和失败语义见 [clean 规格](clean.md)。
+- `learn-clean` 和 `analyze-clean` 只清理各自生成的数据并保留项目登记；阶段选择、文件恢复和失败边界见 [Learn-clean 规格](clean.md)与 [Analyze-clean 规格](analyze-clean.md)。
 - `example` 的路径和失败语义见 [学习材料读取命令规格](detail.md)。
 - `help`、`-h`、`--help`：显示用法。
 
@@ -52,5 +51,4 @@
 - 每个主题只关联一个已登记项目，新主题初始状态为待学习。
 - `learn` 的材料目录、持久化和失败边界以 [Learn 核心流程规格](learning-workflow.md) 为准。
 - 本地凭证配置不纳入 Git，程序错误不泄露 API Key。
-- `analyze` 的命令组合与共享数据边界以 [Analyze 总览](analyze.md) 为准；各阶段验收见 [SDD 规格](analyze-sdd.md)和[comment 规格](analyze-comment.md)。SQLite 保存 before/after 快照，项目文件可从数据库重建。
-- `clean` 只清理规范路径精确匹配的已登记项目；失败恢复和部分完成语义见 [clean 规格](clean.md)。
+- Learn/Analyze 的阶段行为及清理隔离以对应流程规格为准；完整命令展示见 [CLI 命令指南](../../cli-commands.md)。

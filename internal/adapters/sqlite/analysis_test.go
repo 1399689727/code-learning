@@ -7,7 +7,7 @@ import (
 	"code-learning/internal/model"
 )
 
-func TestAnalysisRunStoresBeforeAfterAndCascadesOnProjectDelete(t *testing.T) {
+func TestAnalysisRunStoresBeforeAfterAndSurvivesLearningCleanup(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "state.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -28,11 +28,11 @@ func TestAnalysisRunStoresBeforeAfterAndCascadesOnProjectDelete(t *testing.T) {
 	if got.ID != run.ID || len(got.Artifacts) != 1 || got.Artifacts[0].Before != "before" || got.Artifacts[0].After != "after" {
 		t.Fatalf("snapshot mismatch: %#v", got)
 	}
-	if _, err := store.DeleteProject(project.Name); err != nil {
+	if _, err := store.DeleteLearningData(project.Name); err != nil {
 		t.Fatal(err)
 	}
-	if _, found, err := store.LatestAnalysis(project.Path, "full"); err != nil || found {
-		t.Fatalf("analysis did not cascade: found=%v err=%v", found, err)
+	if _, found, err := store.LatestAnalysis(project.Path, "full"); err != nil || !found {
+		t.Fatalf("analysis did not survive learning clean: found=%v err=%v", found, err)
 	}
 }
 
@@ -76,7 +76,7 @@ func TestAnalysisCheckpointsUpdateReuseAndClearOnCompleteRun(t *testing.T) {
 	}
 }
 
-func TestAnalysisCheckpointsCascadeWhenProjectDeleted(t *testing.T) {
+func TestAnalysisCheckpointsSurviveLearningCleanup(t *testing.T) {
 	store, err := Open(filepath.Join(t.TempDir(), "state.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -90,12 +90,12 @@ func TestAnalysisCheckpointsCascadeWhenProjectDeleted(t *testing.T) {
 	if err := store.SaveAnalysisCheckpoint(project.Path, "standard-v1", checkpoint); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.DeleteProject(project.Name); err != nil {
+	if _, err := store.DeleteLearningData(project.Name); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.AnalysisCheckpoints(project.Path, "standard-v1")
-	if err != nil || len(got) != 0 {
-		t.Fatalf("project delete did not cascade checkpoints: %+v, %v", got, err)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("learning cleanup changed checkpoints: %+v, %v", got, err)
 	}
 }
 

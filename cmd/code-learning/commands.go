@@ -56,6 +56,7 @@ type dependencies struct {
 	loadMaterials func(string, app.MaterialGroup) ([]app.LearningMaterial, error)
 	learn         func(context.Context, string) (learn.LearningRunResult, error)
 	analyze       func(context.Context, string, string, func(analyze.Progress)) (analyze.Result, error)
+	analyzeClean  func(context.Context, string, string) (analyze.CleanResult, error)
 	fix           func(context.Context, string) (fix.FixResult, error)
 }
 
@@ -237,7 +238,9 @@ func runCommand(options CommandOptions, stdin io.Reader, stdout, stderr io.Write
 		return runLearn(options.Args, stdin, stdout, dependencies)
 	case CommandAnalyze, CommandAnalyzeSDD, CommandAnalyzeComment:
 		return runAnalyze(options.Args, options.AnalyzeMode, stdout, stderr, dependencies)
-	case CommandClean:
+	case CommandAnalyzeClean:
+		return runAnalyzeClean(options.Args, options.CleanStage, stdout, dependencies)
+	case CommandLearnClean:
 		return runCleanWith(options.Args, stdout, dependencies)
 	case CommandProjects:
 		projects, err := withStore(dependencies, func(store commandStore) ([]model.Project, error) { return store.Projects() })
@@ -252,12 +255,17 @@ func runCommand(options CommandOptions, stdin io.Reader, stdout, stderr io.Write
 
 func runAnalyze(args []string, mode string, stdout, stderr io.Writer, dependencies dependencies) error {
 	if len(args) != 1 {
-		return errors.New("Analyze 命令必须指定一个项目绝对路径")
+		return errors.New("Analyze 命令必须指定一个项目名、项目ID或绝对路径")
 	}
 	if dependencies.analyze == nil {
 		return errors.New("Analyze 功能未配置")
 	}
+	started := time.Now()
 	result, err := dependencies.analyze(context.Background(), args[0], mode, func(progress analyze.Progress) {
+		if progress.Phase != "" {
+			_, _ = fmt.Fprintf(stderr, "Analyze 阶段耗时：%s %s（%s）\n", progress.Phase, progress.Elapsed.Round(time.Millisecond), progress.Outcome)
+			return
+		}
 		stage := "SDD 文档"
 		if progress.Stage == "source" {
 			stage = "源码注释"
@@ -281,6 +289,7 @@ func runAnalyze(args []string, mode string, stdout, stderr io.Writer, dependenci
 			_, _ = fmt.Fprintln(stderr)
 		}
 	})
+	_, _ = fmt.Fprintf(stderr, "Analyze 总耗时：%s\n", time.Since(started).Round(time.Millisecond))
 	if err != nil && result.Run.ID == 0 && len(result.Failures) == 0 {
 		return err
 	}
@@ -320,6 +329,39 @@ func runAnalyze(args []string, mode string, stdout, stderr io.Writer, dependenci
 	return err
 }
 
+// runAnalyzeClean 清理项目 Analyze 生成内容并汇报文件与数据库结果。
+func runAnalyzeClean(args []string, stage string, stdout io.Writer, dependencies dependencies) error {
+	if len(args) != 1 {
+		return errors.New("用法: code-learning analyze-clean <项目名、项目ID或绝对路径> [--stage sdd|comment|all]")
+	}
+	if dependencies.analyzeClean == nil {
+		return errors.New("Analyze 清理功能未配置")
+	}
+	result, err := dependencies.analyzeClean(context.Background(), args[0], stage)
+	if err != nil {
+		return err
+	}
+	if _, writeErr := fmt.Fprintf(stdout, "Analyze 清理项目: %s\n阶段: %s\n删除运行快照: %d\n删除执行记录: %d\n还原源码: %d\n跳过源码: %d\n", result.ProjectName, strings.Join(result.Stages, ","), result.RunsDeleted, result.AttemptsDeleted, len(result.Restored), len(result.Skipped)); writeErr != nil {
+		return writeErr
+	}
+	if result.SDDBackup != "" {
+		if _, writeErr := fmt.Fprintf(stdout, "SDD 目录备份: %s\n", result.SDDBackup); writeErr != nil {
+			return writeErr
+		}
+	}
+	for _, path := range result.Restored {
+		if _, writeErr := fmt.Fprintf(stdout, "已还原: %s\n", path); writeErr != nil {
+			return writeErr
+		}
+	}
+	for _, path := range result.Skipped {
+		if _, writeErr := fmt.Fprintf(stdout, "跳过（磁盘与快照不一致）: %s\n", path); writeErr != nil {
+			return writeErr
+		}
+	}
+	return nil
+}
+
 // analysisArtifactSummary 根据快照前后正文给出单文件变更摘要。
 func analysisArtifactSummary(artifact model.AnalysisArtifact) string {
 	kind := "源码注释"
@@ -339,7 +381,7 @@ func analysisArtifactSummary(artifact model.AnalysisArtifact) string {
 // 要求交互式终端，执行学习后按新建、关联和跳过主题汇报。失败时仍显示已知的写入结果。
 func runLearn(args []string, stdin io.Reader, stdout io.Writer, dependencies dependencies) error {
 	if len(args) != 1 {
-		return errors.New("用法: code-learning learn <项目绝对路径>")
+		return errors.New("用法: code-learning learn <项目名、项目ID或绝对路径>")
 	}
 	terminal, ok := stdin.(*os.File)
 	if !ok {
@@ -393,18 +435,18 @@ func runLearn(args []string, stdin io.Reader, stdout io.Writer, dependencies dep
 // runCleanWith 执行项目清理，并显示清理结果或残留信息。
 func runCleanWith(args []string, stdout io.Writer, dependencies dependencies) error {
 	if len(args) != 1 {
-		return errors.New("用法: code-learning clean <项目绝对路径>")
+		return errors.New("用法: code-learning learn-clean <项目名、项目ID或绝对路径>")
 	}
 	result, err := dependencies.clean(args[0])
 	if err != nil {
 		if result.ResiduePath != "" {
-			if _, writeErr := fmt.Fprintf(stdout, "项目 %s 的登记和 %d 条主题已删除，但学习目录清理未完成，残留路径：%s\n", result.ProjectName, result.DeletedTopics, result.ResiduePath); writeErr != nil {
+			if _, writeErr := fmt.Fprintf(stdout, "项目 %s 的 %d 条主题和材料已删除，但指定学习内容清理未完成，残留路径：%s\n", result.ProjectName, result.DeletedTopics, result.ResiduePath); writeErr != nil {
 				return errors.Join(err, writeErr)
 			}
 		}
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "已清理项目 %s：删除 %d 条主题，学习目录%s。\n", result.ProjectName, result.DeletedTopics, map[bool]string{true: "已删除", false: "不存在"}[result.LearningDirRemoved])
+	_, err = fmt.Fprintf(stdout, "已清理项目 %s 的学习数据：删除 %d 条主题和材料，code-learning/topics/ 和 Code_Learning.md%s；项目登记保留。\n", result.ProjectName, result.DeletedTopics, map[bool]string{true: "已删除", false: "不存在"}[result.LearningContentRemoved])
 	return err
 }
 
@@ -538,11 +580,10 @@ func printHelp(writer io.Writer) error {
   code-learning undo [主题ID]                                  恢复为待学习
 
 项目操作:
-  code-learning learn <项目绝对路径>                           生成学习材料
-  code-learning analyze <项目绝对路径>                         顺序生成项目 SDD 和源码注释
-  code-learning analyze-sdd <项目绝对路径>                     只生成项目 SDD
-  code-learning analyze-comment <项目绝对路径>                 只生成源码注释
-  code-learning clean <项目绝对路径>                           清理项目学习材料及中央登记
+  code-learning learn <项目名、项目ID或绝对路径>                 生成学习材料
+  code-learning learn-clean <项目名、项目ID或绝对路径>          清理 topics/、Code_Learning.md、主题和材料，保留项目登记
+  code-learning analyze <项目名、项目ID或绝对路径> [--stage sdd|comment|all]  生成指定阶段（默认 all）
+  code-learning analyze-clean <项目名、项目ID或绝对路径> [--stage sdd|comment|all]  清理 SDD/注释生成内容（默认 all）
 
 全局选项:
   --debug                                                       输出诊断日志到标准错误`)

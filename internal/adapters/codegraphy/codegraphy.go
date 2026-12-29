@@ -138,6 +138,7 @@ type searchResult struct {
 			Symbol struct {
 				ID       string `json:"id"`
 				Name     string `json:"name"`
+				Kind     string `json:"kind"`
 				FilePath string `json:"filePath"`
 			} `json:"symbol"`
 		} `json:"matches"`
@@ -201,6 +202,33 @@ func (service Service) resolveSymbolNodes(ctx context.Context, root, requested s
 		return nil, ports.UnresolvedGraphNodeError{Node: requested}
 	}
 	return matches, nil
+}
+
+// SearchSymbol 为 SDD 引用纠正提供一个精确符号的 CodeGraphy 搜索证据。
+func (service Service) SearchSymbol(ctx context.Context, root, name string) ([]model.AnalysisSymbolEvidence, error) {
+	if service.Runner == nil {
+		return nil, errors.New("未配置 CodeGraphy 进程运行器")
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || strings.ContainsAny(name, "#/\\") {
+		return nil, fmt.Errorf("无效的 CodeGraphy 符号查询 %q", name)
+	}
+	stdout, stderr, err := service.Runner.Run(ctx, root, "codegraphy", "-C", root, "search", "--limit", "100", name)
+	if err != nil {
+		return nil, fmt.Errorf("CodeGraphy 搜索符号 %q 失败: %s%w", name, strings.TrimSpace(stderr), err)
+	}
+	var result searchResult
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+		return nil, fmt.Errorf("解析 CodeGraphy 符号搜索结果 %q 失败: %w", name, err)
+	}
+	evidence := make([]model.AnalysisSymbolEvidence, 0, len(result.Data.Matches))
+	for _, match := range result.Data.Matches {
+		if match.Type != "symbol" || match.Symbol.Name != name || match.Symbol.ID == "" || match.Symbol.FilePath == "" {
+			continue
+		}
+		evidence = append(evidence, model.AnalysisSymbolEvidence{Source: "codegraphy", ID: match.Symbol.ID, Path: filepath.ToSlash(match.Symbol.FilePath), Name: match.Symbol.Name, Kind: match.Symbol.Kind})
+	}
+	return evidence, nil
 }
 
 // BuildProjectMap 通过模型选择的白名单动作修复 CodeGraphy，并复检至工作区可用。

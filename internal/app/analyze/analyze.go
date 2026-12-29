@@ -11,8 +11,10 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"code-learning/internal/app/ports"
+	"code-learning/internal/app/projectselection"
 	"code-learning/internal/model"
 )
 
@@ -22,9 +24,19 @@ type Agent interface {
 	AnnotateSourceComments(context.Context, string, string, string, string, string) (model.AnalysisComments, error)
 }
 
+// ReferenceCorrector 只在初始 SDD 来源引用校验失败时修正引用位置。
+type ReferenceCorrector interface {
+	CorrectAnalysisReferences(context.Context, string, string, []model.AnalysisReferenceIssue, []model.AnalysisSymbolEvidence, []string) (model.AnalysisReferenceCorrections, error)
+}
+
 // ProjectGraph 提供 CodeGraphy 项目总览和关键符号关系查询。
 type ProjectGraph interface {
 	BuildProjectMap(context.Context, string, ...func(model.AnalysisRepairEvent) error) (string, error)
+}
+
+// ProjectSymbolSearcher 在引用校验失败后按精确名称查询 CodeGraphy 符号证据。
+type ProjectSymbolSearcher interface {
+	SearchSymbol(context.Context, string, string) ([]model.AnalysisSymbolEvidence, error)
 }
 
 // Stage 识别 Analyze 独立执行的模型阶段。
@@ -49,11 +61,16 @@ type Store interface {
 	FinishAnalysisAttempt(int64, string, string, int64) error
 	RecordAnalysisRepairEvent(model.AnalysisRepairEvent) error
 	RecoverInterruptedAnalysisAttempts() error
+	AnalysisRunsByStage(string, []string) ([]model.AnalysisRun, error)
+	DeleteAnalysisRuns(string, []string) (int, int, error)
 }
 
 // Progress 描述 Analyze 当前阶段的完成数量和可选源码路径。
 type Progress struct {
 	Stage     string
+	Phase     string
+	Elapsed   time.Duration
+	Outcome   string
 	Completed int
 	Total     int
 	Reused    int
@@ -67,12 +84,14 @@ type SourceTools interface {
 	Scan(string, string) ([]model.AnalysisSourceFile, int, error)
 	Hash(string) string
 	ValidateSymbol(context.Context, string, string, string) error
+	FindSymbolEvidence(context.Context, string, []model.AnalysisSourceFile, []string) ([]model.AnalysisSymbolEvidence, []string, error)
 	SameExecutableTokens(context.Context, string, string, string) error
 	WriteAtomic(string, string, []byte, os.FileMode) error
 	WriteAtomicIfHash(string, string, []byte, os.FileMode, string) error
-	ApplySourceComments(string, string, []model.AnalysisComment) (string, error)
+	ApplySourceComments(context.Context, string, string, []model.AnalysisComment) (string, error)
 	SDDDirectoryMatches(string, []model.AnalysisArtifact) (bool, error)
 	RebuildSDDDirectory(string, []model.AnalysisArtifact) (string, error)
+	BackupSDDDirectory(string) (string, error)
 }
 
 // Result 汇总数据库运行记录和项目目录同步情况。
@@ -90,6 +109,7 @@ type Service struct {
 	Store             Store
 	Sources           SourceTools
 	Graph             ProjectGraph
+	Paths             projectselection.Paths
 	Languages         ports.ProjectLanguageDetector
 	StandardsDir      string
 	AnnotationWorkers int
@@ -113,30 +133,20 @@ func (service Service) RunMode(ctx context.Context, requestedPath string, mode S
 			return result, err
 		}
 	}
-	if !filepath.IsAbs(requestedPath) {
-		return result, errors.New("项目路径必须是绝对路径")
-	}
-	root, err := filepath.EvalSymlinks(requestedPath)
-	if err != nil {
-		return result, fmt.Errorf("解析项目路径失败: %w", err)
-	}
-	info, err := os.Stat(root)
-	if err != nil || !info.IsDir() {
-		return result, fmt.Errorf("项目路径不是可读取目录: %s", root)
-	}
 	projects, err := service.Store.Projects()
 	if err != nil {
 		return result, err
 	}
-	var project model.Project
-	for _, candidate := range projects {
-		path, resolveErr := filepath.EvalSymlinks(candidate.Path)
-		if resolveErr == nil && filepath.Clean(path) == filepath.Clean(root) {
-			project = candidate
-			break
-		}
+	selection, err := projectselection.Resolve(requestedPath, projects, service.Paths)
+	if err != nil {
+		return result, err
 	}
-	if project.Name == "" {
+	root := selection.Root
+	project := selection.Project
+	if !selection.Registered {
+		if !selection.AbsolutePath {
+			return result, errors.New("只有有效绝对路径才能自动登记新项目")
+		}
 		if service.Languages == nil {
 			return result, errors.New("未配置项目语言识别器")
 		}
@@ -167,6 +177,7 @@ func (service Service) RunMode(ctx context.Context, requestedPath string, mode S
 		}
 		repairCount := 0
 		service.report(Progress{Stage: "codegraphy", Total: 6})
+		graphStarted := time.Now()
 		graphMap, err = service.Graph.BuildProjectMap(ctx, root, func(event model.AnalysisRepairEvent) error {
 			repairCount = event.Sequence
 			event.AttemptID = graphAttemptID
@@ -179,6 +190,7 @@ func (service Service) RunMode(ctx context.Context, requestedPath string, mode S
 			service.report(Progress{Stage: "codegraphy", Completed: repairCount, Total: 6, Action: event.Action})
 			return nil
 		})
+		service.reportPhase("CodeGraphy 检查与修复", graphStarted, err)
 		status, summary := attemptOutcome(ctx, err)
 		if finishErr := service.Store.FinishAnalysisAttempt(graphAttemptID, status, summary, 0); err == nil && finishErr != nil {
 			err = finishErr
@@ -188,13 +200,17 @@ func (service Service) RunMode(ctx context.Context, requestedPath string, mode S
 		}
 		service.report(Progress{Stage: "codegraphy", Completed: repairCount, Total: 6, Message: "验证通过"})
 	}
+	sourcePreparationStarted := time.Now()
 	files, skipped, err := service.Sources.Scan(root, project.Language)
 	if err != nil {
+		if mode == StageFull || mode == StageSDD {
+			service.reportPhase("源码准备", sourcePreparationStarted, err)
+		}
 		return result, err
 	}
 	result.Skipped = skipped
 	if mode == StageFull || mode == StageSDD {
-		sddResult, sddErr := service.runSDD(ctx, root, project, files, graphMap, standards, service.Sources.Hash(standardBody))
+		sddResult, sddErr := service.runSDD(ctx, root, project, files, graphMap, standards, service.Sources.Hash(standardBody), sourcePreparationStarted)
 		mergeResult(&result, sddResult)
 		if sddErr != nil || mode == StageSDD {
 			return result, sddErr
@@ -211,6 +227,15 @@ func (service Service) RunMode(ctx context.Context, requestedPath string, mode S
 	return result, nil
 }
 
+// reportPhase 输出阶段耗时和结果，不包含源码、提示词或模型内容。
+func (service Service) reportPhase(phase string, started time.Time, err error) {
+	outcome := "成功"
+	if err != nil {
+		outcome = "失败"
+	}
+	service.report(Progress{Phase: phase, Elapsed: time.Since(started), Outcome: outcome})
+}
+
 func mergeResult(target *Result, source Result) {
 	if source.Run.ID != 0 {
 		target.Run = source.Run
@@ -223,7 +248,13 @@ func mergeResult(target *Result, source Result) {
 	target.Skipped = source.Skipped
 }
 
-func (service Service) runSDD(ctx context.Context, root string, project model.Project, files []model.AnalysisSourceFile, graphMap string, standards standardSet, standardHash string) (result Result, returnedErr error) {
+func (service Service) runSDD(ctx context.Context, root string, project model.Project, files []model.AnalysisSourceFile, graphMap string, standards standardSet, standardHash string, sourcePreparationStarted time.Time) (result Result, returnedErr error) {
+	sourcePrepared := false
+	defer func() {
+		if !sourcePrepared {
+			service.reportPhase("源码准备", sourcePreparationStarted, returnedErr)
+		}
+	}()
 	inputFiles := append([]model.AnalysisSourceFile(nil), files...)
 	if previousComment, found, lookupErr := service.Store.LatestAnalysis(root, "comment"); lookupErr != nil {
 		return result, fmt.Errorf("读取源码注释快照失败: %w", lookupErr)
@@ -246,8 +277,10 @@ func (service Service) runSDD(ctx context.Context, root string, project model.Pr
 		return result, lookupErr
 	} else if found && previous.Stage == "sdd" && previous.StandardsHash == standardHash && previous.InputHash == inputHash {
 		result.Run = previous
+		persistenceStarted := time.Now()
 		matches, matchErr := service.Sources.SDDDirectoryMatches(root, previous.Artifacts)
 		if matchErr != nil {
+			service.reportPhase("持久化与同步", persistenceStarted, matchErr)
 			return result, matchErr
 		}
 		if !matches {
@@ -260,6 +293,9 @@ func (service Service) runSDD(ctx context.Context, root string, project model.Pr
 				result.Synced = append(result.Synced, item.Path)
 			}
 		}
+		sourcePrepared = true
+		service.reportPhase("源码准备", sourcePreparationStarted, nil)
+		service.reportPhase("持久化与同步", persistenceStarted, nil)
 		return result, nil
 	}
 	service.report(Progress{Stage: "sdd", Total: 1})
@@ -278,21 +314,21 @@ func (service Service) runSDD(ctx context.Context, root string, project model.Pr
 		sourcePaths[file.Path] = file.Content
 		fmt.Fprintf(&sourceContext, "\n--- %s ---\n%s\n", file.Path, file.Content)
 	}
+	sourcePrepared = true
+	service.reportPhase("源码准备", sourcePreparationStarted, nil)
 	checkpointKey := "full-project"
 	checkpoint, checkpointFound := checkpointMap["sdd\x00"+checkpointKey]
 	var documents []model.AnalysisDocument
 	checkpointValid := checkpointFound && checkpoint.InputHash == inputHash && checkpoint.ContentHash == service.Sources.Hash(checkpoint.Content) && json.Unmarshal([]byte(checkpoint.Content), &documents) == nil && len(documents) > 0
 	if !checkpointValid {
+		qwenStarted := time.Now()
 		documents, err = service.Agent.GenerateAnalysisDocuments(ctx, standards.sdd, root, project.Language, sourceContext.String())
+		service.reportPhase("Qwen SDD 生成", qwenStarted, err)
 		if err != nil {
 			return result, fmt.Errorf("一次性生成完整 SDD 失败: %w", err)
 		}
 	}
 	service.report(Progress{Stage: "sdd", Completed: 1, Total: 1})
-	allSourcePaths := make(map[string]struct{}, len(files))
-	for _, file := range files {
-		allSourcePaths[file.Path] = struct{}{}
-	}
 	validated := make(map[string]model.AnalysisDocument)
 	for _, doc := range documents {
 		path, pathErr := sddDocumentPath(doc.Path)
@@ -301,21 +337,6 @@ func (service Service) runSDD(ctx context.Context, root string, project model.Pr
 		}
 		if path == "Documents/SDD/tasks.md" {
 			return result, errors.New("Qwen 不得生成 tasks.md")
-		}
-		if len(doc.SourceLocations) == 0 {
-			return result, fmt.Errorf("Analyze 文档 %s 未提供源码依据", path)
-		}
-		for _, reference := range doc.SourceLocations {
-			parts := strings.SplitN(reference, "#", 2)
-			if len(parts) != 2 || strings.TrimSpace(parts[1]) == "" {
-				return result, fmt.Errorf("Analyze 文档源码依据格式无效 %q", reference)
-			}
-			if _, ok := allSourcePaths[parts[0]]; !ok {
-				return result, fmt.Errorf("Analyze 文档引用不存在的源码 %s", reference)
-			}
-			if err := service.Sources.ValidateSymbol(ctx, project.Language, sourcePaths[parts[0]], parts[1]); err != nil {
-				return result, fmt.Errorf("Analyze 文档引用不存在的符号 %s: %w", reference, err)
-			}
 		}
 		doc.Path = path
 		validated[path] = doc
@@ -335,6 +356,26 @@ func (service Service) runSDD(ctx context.Context, root string, project model.Pr
 	if !hasSpec {
 		return result, errors.New("Qwen Analyze 未返回核心流程 specs 文档")
 	}
+	referenceStarted := time.Now()
+	validatedDocuments := make([]model.AnalysisDocument, 0, len(validated))
+	for _, doc := range validated {
+		validatedDocuments = append(validatedDocuments, doc)
+	}
+	issues := validateDocumentReferences(ctx, service.Sources, project.Language, validatedDocuments, sourcePaths)
+	if len(issues) > 0 {
+		corrected, correctionErr := service.correctDocumentReferences(ctx, root, project.Language, files, validatedDocuments, sourcePaths, issues)
+		if correctionErr != nil {
+			service.reportPhase("源码引用校验与纠正", referenceStarted, correctionErr)
+			return result, correctionErr
+		}
+		validated = make(map[string]model.AnalysisDocument, len(corrected))
+		for _, doc := range corrected {
+			validated[doc.Path] = doc
+		}
+		checkpointValid = false
+	}
+	service.reportPhase("源码引用校验与纠正", referenceStarted, nil)
+	persistenceStarted := time.Now()
 	if !checkpointValid {
 		paths := make([]string, 0, len(validated))
 		for path := range validated {
@@ -347,9 +388,11 @@ func (service Service) runSDD(ctx context.Context, root string, project model.Pr
 		}
 		encoded, marshalErr := json.Marshal(checkpointDocuments)
 		if marshalErr != nil {
+			service.reportPhase("持久化与同步", persistenceStarted, marshalErr)
 			return result, marshalErr
 		}
 		if saveErr := service.Store.SaveAnalysisCheckpoint(root, standardHash, model.AnalysisCheckpoint{Stage: "sdd", UnitKey: checkpointKey, InputHash: inputHash, Content: string(encoded), ContentHash: service.Sources.Hash(string(encoded))}); saveErr != nil {
+			service.reportPhase("持久化与同步", persistenceStarted, saveErr)
 			return result, saveErr
 		}
 	}
@@ -367,17 +410,20 @@ func (service Service) runSDD(ctx context.Context, root string, project model.Pr
 	run := model.AnalysisRun{ProjectPath: root, ProjectName: project.Name, Language: project.Language, Stage: "sdd", StandardsHash: standardHash, InputHash: inputHash, Artifacts: artifacts}
 	run, err = service.Store.SaveAnalysisRun(run)
 	if err != nil {
+		service.reportPhase("持久化与同步", persistenceStarted, err)
 		return result, fmt.Errorf("保存 SDD SQLite 快照失败: %w", err)
 	}
 	result.Run = run
 	backup, syncErr := service.Sources.RebuildSDDDirectory(root, run.Artifacts)
 	result.Backup = backup
 	if syncErr != nil {
+		service.reportPhase("持久化与同步", persistenceStarted, syncErr)
 		return result, fmt.Errorf("备份旧 SDD 并安装新目录失败: %w", syncErr)
 	}
 	for _, item := range run.Artifacts {
 		result.Synced = append(result.Synced, item.Path)
 	}
+	service.reportPhase("持久化与同步", persistenceStarted, nil)
 	return result, nil
 }
 

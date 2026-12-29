@@ -68,12 +68,12 @@ func (err *ModelOutputTruncatedError) Error() string {
 	return fmt.Sprintf("千问 agent %s 输出被截断：finish_reason=%s，输入约 %d 字节/%d 行，输出约 %d 字节/%d 行", err.Operation, err.FinishReason, err.InputBytes, err.InputLines, err.OutputBytes, err.OutputLines)
 }
 
-// ProjectCleaner 提供清理项目记录所需的查询、事务删除和资源关闭能力。
+// ProjectCleaner 提供清理学习数据所需的查询、事务删除和资源关闭能力。
 type ProjectCleaner interface {
 	// Projects 返回数据库中已登记的项目。
 	Projects() ([]model.Project, error)
-	// DeleteProject 删除指定项目及其关联主题。
-	DeleteProject(name string) (int, error)
+	// DeleteLearningData 删除指定项目的主题与材料，保留项目登记。
+	DeleteLearningData(name string) (int, error)
 	// Close 关闭存储连接。
 	Close() error
 }
@@ -120,6 +120,8 @@ type TopicCatalog interface {
 type ProjectPathResolver interface {
 	// EvalSymlinks 解析路径中的符号链接。
 	EvalSymlinks(path string) (string, error)
+	// Stat 读取项目路径信息并跟随符号链接。
+	Stat(path string) (os.FileInfo, error)
 }
 
 // ProjectLanguageDetector 从项目资料识别其主要语言。

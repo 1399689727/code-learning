@@ -40,6 +40,9 @@ func (Tools) ValidateSymbol(ctx context.Context, language, source, symbol string
 func (Tools) SameExecutableTokens(ctx context.Context, language, before, after string) error {
 	return SameExecutableTokens(ctx, language, before, after)
 }
+func (Tools) FindSymbolEvidence(ctx context.Context, language string, files []model.AnalysisSourceFile, symbols []string) ([]model.AnalysisSymbolEvidence, []string, error) {
+	return FindSymbolEvidence(ctx, language, files, symbols)
+}
 func (Tools) WriteAtomic(root, relative string, content []byte, mode fs.FileMode) error {
 	return WriteAtomic(root, relative, content, mode)
 }
@@ -51,6 +54,9 @@ func (Tools) SDDDirectoryMatches(root string, artifacts []model.AnalysisArtifact
 }
 func (Tools) RebuildSDDDirectory(root string, artifacts []model.AnalysisArtifact) (string, error) {
 	return RebuildSDDDirectory(root, artifacts)
+}
+func (Tools) BackupSDDDirectory(root string) (string, error) {
+	return BackupSDDDirectory(root)
 }
 
 var excludedDirectories = map[string]struct{}{

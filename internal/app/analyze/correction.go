@@ -47,7 +47,7 @@ func (service Service) annotateSource(ctx context.Context, prompt, root, languag
 		}
 		assembled := ""
 		if err == nil {
-			assembled, err = service.Sources.ApplySourceComments(language, file.Content, comments.Comments)
+			assembled, err = service.Sources.ApplySourceComments(ctx, language, file.Content, comments.Comments)
 		}
 		if err == nil {
 			err = service.Sources.SameExecutableTokens(ctx, language, file.Content, assembled)

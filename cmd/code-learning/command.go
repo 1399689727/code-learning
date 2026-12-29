@@ -22,11 +22,13 @@ const (
 	CommandDone              Command = "done"
 	CommandUndo              Command = "undo"
 	CommandLearn             Command = "learn"
-	CommandClean             Command = "clean"
+	CommandLearnClean        Command = "learn-clean"
+	CommandClean             Command = CommandLearnClean
 	CommandProjects          Command = "projects"
 	CommandAnalyze           Command = "analyze"
 	CommandAnalyzeSDD        Command = "analyze-sdd"
 	CommandAnalyzeComment    Command = "analyze-comment"
+	CommandAnalyzeClean      Command = "analyze-clean"
 )
 
 // CommandOptions 保存检查通过的命令、参数和选项。
@@ -36,6 +38,7 @@ type CommandOptions struct {
 	All         bool
 	Debug       bool
 	AnalyzeMode string
+	CleanStage  string
 }
 
 // UnknownCommandError 表示用户输入的命令不存在。
@@ -111,22 +114,23 @@ func parseCommandArgs(args []string) (CommandOptions, error) {
 		return CommandOptions{Command: command, Args: rest}, nil
 	case "learn":
 		if len(rest) != 1 {
-			return CommandOptions{}, errors.New("用法: code-learning learn <项目绝对路径>")
+			return CommandOptions{}, errors.New("用法: code-learning learn <项目名、项目ID或绝对路径>")
 		}
 		return CommandOptions{Command: CommandLearn, Args: rest}, nil
-	case "clean":
+	case "learn-clean", "clean":
 		if len(rest) != 1 {
-			return CommandOptions{}, errors.New("用法: code-learning clean <项目绝对路径>")
+			return CommandOptions{}, errors.New("用法: code-learning learn-clean <项目名、项目ID或绝对路径>")
 		}
-		return CommandOptions{Command: CommandClean, Args: rest}, nil
+		return CommandOptions{Command: CommandLearnClean, Args: rest}, nil
 	case "analyze":
-		if len(rest) != 1 || strings.TrimSpace(rest[0]) == "" {
-			return CommandOptions{}, errors.New("用法: code-learning analyze <项目绝对路径>")
+		stage, positional, err := parseAnalyzeStageArgs(rest)
+		if err != nil {
+			return CommandOptions{}, err
 		}
-		return CommandOptions{Command: CommandAnalyze, Args: rest, AnalyzeMode: "full"}, nil
+		return CommandOptions{Command: CommandAnalyze, Args: positional, AnalyzeMode: stage}, nil
 	case "analyze-sdd", "analyze-comment":
 		if len(rest) != 1 || strings.TrimSpace(rest[0]) == "" {
-			return CommandOptions{}, fmt.Errorf("用法: code-learning %s <项目绝对路径>", name)
+			return CommandOptions{}, fmt.Errorf("用法: code-learning %s <项目名、项目ID或绝对路径>", name)
 		}
 		mode := "sdd"
 		command := CommandAnalyzeSDD
@@ -135,6 +139,27 @@ func parseCommandArgs(args []string) (CommandOptions, error) {
 			command = CommandAnalyzeComment
 		}
 		return CommandOptions{Command: command, Args: rest, AnalyzeMode: mode}, nil
+	case "analyze-clean":
+		stage := "all"
+		var positional []string
+		for index := 0; index < len(rest); index++ {
+			if rest[index] == "--stage" {
+				if index+1 >= len(rest) {
+					return CommandOptions{}, errors.New("用法: code-learning analyze-clean <项目名、项目ID或绝对路径> [--stage sdd|comment|all]")
+				}
+				stage = rest[index+1]
+				index++
+				continue
+			}
+			positional = append(positional, rest[index])
+		}
+		if len(positional) != 1 || strings.TrimSpace(positional[0]) == "" {
+			return CommandOptions{}, errors.New("用法: code-learning analyze-clean <项目名、项目ID或绝对路径> [--stage sdd|comment|all]")
+		}
+		if stage != "sdd" && stage != "comment" && stage != "all" {
+			return CommandOptions{}, fmt.Errorf("不支持的清理阶段 %q（可选 sdd、comment、all）", stage)
+		}
+		return CommandOptions{Command: CommandAnalyzeClean, Args: positional, CleanStage: stage}, nil
 	case "projects":
 		if len(rest) == 0 {
 			return CommandOptions{Command: CommandProjects}, nil
@@ -153,4 +178,32 @@ func parseCommandArgs(args []string) (CommandOptions, error) {
 	default:
 		return CommandOptions{}, UnknownCommandError{Name: name}
 	}
+}
+
+// parseAnalyzeStageArgs 解析 Analyze 阶段选项；省略时顺序执行全部阶段。
+func parseAnalyzeStageArgs(args []string) (string, []string, error) {
+	stage := "all"
+	var positional []string
+	for index := 0; index < len(args); index++ {
+		if args[index] == "--stage" {
+			if index+1 >= len(args) {
+				return "", nil, errors.New("用法: code-learning analyze <项目名、项目ID或绝对路径> [--stage sdd|comment|all]")
+			}
+			stage = args[index+1]
+			index++
+			continue
+		}
+		positional = append(positional, args[index])
+	}
+	if len(positional) != 1 || strings.TrimSpace(positional[0]) == "" {
+		return "", nil, errors.New("用法: code-learning analyze <项目名、项目ID或绝对路径> [--stage sdd|comment|all]")
+	}
+	switch stage {
+	case "all":
+		stage = "full"
+	case "sdd", "comment":
+	default:
+		return "", nil, fmt.Errorf("不支持的 Analyze 阶段 %q（可选 sdd、comment、all）", stage)
+	}
+	return stage, positional, nil
 }

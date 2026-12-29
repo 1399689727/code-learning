@@ -2,6 +2,7 @@ package qwen
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -91,6 +92,48 @@ func (client *Client) GenerateAnalysisDocuments(ctx context.Context, instruction
 		return nil, errors.New("Qwen Analyze 未返回 SDD 文档")
 	}
 	return response.Documents, nil
+}
+
+// CorrectAnalysisReferences 只纠正 SDD 来源引用，并让应用再次按源码严格校验。
+func (client *Client) CorrectAnalysisReferences(ctx context.Context, projectPath, language string, issues []model.AnalysisReferenceIssue, evidence []model.AnalysisSymbolEvidence, evidenceNotes []string) (model.AnalysisReferenceCorrections, error) {
+	properties := map[string]any{
+		"project_path": map[string]any{"type": "string"},
+		"corrections": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"document_path":      map[string]any{"type": "string"},
+					"original_location":  map[string]any{"type": "string"},
+					"corrected_location": map[string]any{"type": "string"},
+				},
+				"required":             []string{"document_path", "original_location", "corrected_location"},
+				"additionalProperties": false,
+			},
+		},
+	}
+	contextJSON, err := json.Marshal(struct {
+		Issues       []model.AnalysisReferenceIssue `json:"invalid_references"`
+		Evidence     []model.AnalysisSymbolEvidence `json:"source_declaration_evidence"`
+		EvidenceNote []string                       `json:"evidence_notes"`
+	}{Issues: issues, Evidence: evidence, EvidenceNote: evidenceNotes})
+	if err != nil {
+		return model.AnalysisReferenceCorrections{}, fmt.Errorf("编码来源引用纠正上下文失败: %w", err)
+	}
+	instructions := "你只负责修正 Analyze SDD 的 source_locations。只能依据给定的完整文档内容、源码声明证据和 CodeGraphy 搜索证据，返回每条无效引用对应的 corrected_location，格式为 <项目相对源码路径>#<精确声明名>。保留正确引用原意；优先选择声明，不选调用点。不得改写文档正文，不得编造文件、符号或证据。无法确定时 corrected_location 返回空字符串。每条 invalid reference 必须恰好返回一条 correction。"
+	userContent := fmt.Sprintf("目标项目：%s\n项目语言：%s\n\n需要纠正的引用及证据 JSON：\n%s", projectPath, language, contextJSON)
+	arguments, err := client.callFunction(ctx, instructions, projectPath, userContent, "correct_analysis_source_references", "只修正已生成 SDD 中无效的 source_locations，并根据证据返回纠正映射", properties, []string{"project_path", "corrections"})
+	if err != nil {
+		return model.AnalysisReferenceCorrections{}, err
+	}
+	var response model.AnalysisReferenceCorrections
+	if err := decodeFunctionArguments(arguments, &response); err != nil {
+		return model.AnalysisReferenceCorrections{}, fmt.Errorf("解析 SDD 引用纠正结果失败: %w", err)
+	}
+	if filepath.Clean(response.ProjectPath) != filepath.Clean(projectPath) {
+		return model.AnalysisReferenceCorrections{}, errors.New("Qwen SDD 引用纠正项目路径不一致")
+	}
+	return response, nil
 }
 
 // AnnotateSourceComments 为单个源码文件请求结构化注释列表；模型只输出注释，不重发源码。

@@ -171,6 +171,32 @@ func RebuildSDDDirectory(root string, artifacts []model.AnalysisArtifact) (strin
 	return backupRelative, nil
 }
 
+// BackupSDDDirectory 将现有 SDD 目录整体重命名为同级时间戳备份；目录不存在时返回空路径。
+func BackupSDDDirectory(root string) (string, error) {
+	target, parent, err := resolveSDDDirectory(root)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(target)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("检查 SDD 目录失败: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return "", errors.New("目标 Documents/SDD 必须是普通目录")
+	}
+	backup, err := reserveBackupPath(parent)
+	if err != nil {
+		return "", err
+	}
+	if err := os.Rename(target, backup); err != nil {
+		return "", fmt.Errorf("备份 SDD 目录失败: %w", err)
+	}
+	return filepath.ToSlash(filepath.Join("Documents", filepath.Base(backup))), nil
+}
+
 // resolveSDDDirectory 解析项目 SDD 路径，并拒绝项目外路径或符号链接父目录。
 func resolveSDDDirectory(root string) (string, string, error) {
 	resolvedRoot, err := filepath.EvalSymlinks(root)

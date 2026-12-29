@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"code-learning/internal/app/projectselection"
 	"code-learning/internal/model"
 )
 
@@ -16,27 +17,21 @@ import (
 // 因此 Collect 失败时，新项目记录仍可能留在 SQLite；函数不调用模型或写学习材料。
 func (graph learningGraph) prepareProject(ctx context.Context, state *LearningState) error {
 	learner := graph.learner
-	if !filepath.IsAbs(state.RequestedPath) {
-		return errors.New("项目路径必须是绝对路径")
-	}
-	root, err := learner.Paths.EvalSymlinks(state.RequestedPath)
-	if err != nil {
-		return fmt.Errorf("解析项目路径失败: %w", err)
-	}
 	projects, err := learner.Catalog.Projects()
 	if err != nil {
 		return err
 	}
-	// 解析已登记路径中的符号链接后再比较，确保同一目录的不同路径复用同一项目。
-	for _, project := range projects {
-		registered, resolveErr := learner.Paths.EvalSymlinks(project.Path)
-		if resolveErr == nil && filepath.Clean(registered) == filepath.Clean(root) {
-			state.Project = project
-			break
-		}
+	selection, err := projectselection.Resolve(state.RequestedPath, projects, learner.Paths)
+	if err != nil {
+		return err
 	}
+	root := selection.Root
+	state.Project = selection.Project
 	decision := "reused"
-	if state.Project.Name == "" {
+	if !selection.Registered {
+		if !selection.AbsolutePath {
+			return errors.New("只有有效绝对路径才能自动登记新项目")
+		}
 		decision = "registered"
 		language, err := learner.Languages.Detect(root)
 		if err != nil {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"path/filepath"
 	"strings"
 
@@ -195,6 +196,9 @@ func (client *Client) callFunctionWithOptions(ctx context.Context, instructions,
 			if strings.Contains(err.Error(), "注释纠正上下文超过请求字节预算") {
 				return "", errors.New("注释纠正上下文超过请求字节预算，未发送请求")
 			}
+			if category := annotationTransportErrorCategory(err); category != "" {
+				return "", errors.New("注释模型请求" + category)
+			}
 			return "", errors.New("注释模型请求或响应协议失败")
 		}
 		message := strings.ReplaceAll(err.Error(), client.config.APIKeys[client.config.ActiveKey], "[已隐藏]")
@@ -237,6 +241,22 @@ func modelOutputTruncated(operation, input, content string, calls []openai.ChatC
 		OutputBytes:  output.Len(),
 		OutputLines:  strings.Count(outputText, "\n") + 1,
 	}
+}
+
+// annotationTransportErrorCategory 将可识别的传输错误映射为不含底层错误文本的安全类别。
+func annotationTransportErrorCategory(err error) string {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return " DNS 解析失败"
+	}
+	if isHTTPTimeout(err) {
+		return "超时"
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return "网络连接失败"
+	}
+	return ""
 }
 
 func isHTTPTimeout(err error) bool {

@@ -15,7 +15,7 @@ func TestApplySourceCommentsInsertsAndReplacesWithIndent(t *testing.T) {
 		{Line: 4, Operation: "replace", Text: "// Value 返回固定字符串。"},
 		{Line: 5, Operation: "insert", Text: "// 返回 ok"},
 	}
-	result, err := (Tools{}).ApplySourceComments("Go", source, comments)
+	result, err := (Tools{}).ApplySourceComments(context.Background(), "Go", source, comments)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestApplySourceCommentsInsertsAndReplacesWithIndent(t *testing.T) {
 
 func TestApplySourceCommentsReplaceWithoutBlockFallsBackToInsert(t *testing.T) {
 	source := "package sample\nfunc Value() {}\n"
-	result, err := (Tools{}).ApplySourceComments("Go", source, []model.AnalysisComment{{Line: 2, Operation: "replace", Text: "// Value 是空函数。"}})
+	result, err := (Tools{}).ApplySourceComments(context.Background(), "Go", source, []model.AnalysisComment{{Line: 2, Operation: "replace", Text: "// Value 是空函数。"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestApplySourceCommentsOrdersMultipleEntries(t *testing.T) {
 		{Line: 3, Operation: "insert", Text: "// B 第一"},
 		{Line: 2, Operation: "insert", Text: "// A 第二"},
 	}
-	result, err := (Tools{}).ApplySourceComments("Go", source, comments)
+	result, err := (Tools{}).ApplySourceComments(context.Background(), "Go", source, comments)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,16 +59,16 @@ func TestApplySourceCommentsOrdersMultipleEntries(t *testing.T) {
 func TestApplySourceCommentsProtectsDirectivesHeaderAndCgo(t *testing.T) {
 	source := "// Copyright license\n\n//go:build linux\n\npackage sample\n\n/*\n#include <stdio.h>\n*/\nimport \"C\"\n\nfunc Value() {}\n"
 	for _, line := range []int{1, 3, 7} {
-		_, err := (Tools{}).ApplySourceComments("Go", source, []model.AnalysisComment{{Line: line + 1, Operation: "replace", Text: "// 替换"}})
+		_, err := (Tools{}).ApplySourceComments(context.Background(), "Go", source, []model.AnalysisComment{{Line: line + 1, Operation: "replace", Text: "// 替换"}})
 		if err == nil || (!strings.Contains(err.Error(), "受保护") && !strings.Contains(err.Error(), "块注释内")) {
 			t.Fatalf("line=%d err=%v, want protected or in-block rejection", line, err)
 		}
 	}
-	result, err := (Tools{}).ApplySourceComments("Go", source, []model.AnalysisComment{{Line: 12, Operation: "insert", Text: "// Value 是空函数。"}})
+	result, err := (Tools{}).ApplySourceComments(context.Background(), "Go", source, []model.AnalysisComment{{Line: 12, Operation: "insert", Text: "// Value 是空函数。"}})
 	if err != nil || !strings.Contains(result, "// Value 是空函数。\nfunc Value() {}") {
 		t.Fatalf("normal insert failed: %v %q", err, result)
 	}
-	result, err = (Tools{}).ApplySourceComments("Go", source, []model.AnalysisComment{{Line: 10, Operation: "insert", Text: "// cgo 说明"}})
+	result, err = (Tools{}).ApplySourceComments(context.Background(), "Go", source, []model.AnalysisComment{{Line: 10, Operation: "insert", Text: "// cgo 说明"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestApplySourceCommentsProtectsDirectivesHeaderAndCgo(t *testing.T) {
 
 func TestApplySourceCommentsRelocatesPackageCommentAboveBuildConstraint(t *testing.T) {
 	source := "//go:build linux\n\npackage sample\n"
-	result, err := (Tools{}).ApplySourceComments("Go", source, []model.AnalysisComment{{Line: 3, Operation: "insert", Text: "// Package sample 示例。"}})
+	result, err := (Tools{}).ApplySourceComments(context.Background(), "Go", source, []model.AnalysisComment{{Line: 3, Operation: "insert", Text: "// Package sample 示例。"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestApplySourceCommentsRelocatesPackageCommentAboveBuildConstraint(t *testi
 
 func TestApplySourceCommentsPythonDocstringNotDemoted(t *testing.T) {
 	source := "def value():\n    \"\"\"Return ok.\"\"\"\n    return \"ok\"\n"
-	result, err := (Tools{}).ApplySourceComments("Python", source, []model.AnalysisComment{{Line: 2, Operation: "insert", Text: "# 返回 ok"}})
+	result, err := (Tools{}).ApplySourceComments(context.Background(), "Python", source, []model.AnalysisComment{{Line: 2, Operation: "insert", Text: "# 返回 ok"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestApplySourceCommentsPythonDocstringNotDemoted(t *testing.T) {
 		t.Fatalf("token check: %v", err)
 	}
 	module := "\"\"\"Module doc.\"\"\"\nimport os\n"
-	result, err = (Tools{}).ApplySourceComments("Python", module, []model.AnalysisComment{{Line: 1, Operation: "insert", Text: "# 模块说明"}})
+	result, err = (Tools{}).ApplySourceComments(context.Background(), "Python", module, []model.AnalysisComment{{Line: 1, Operation: "insert", Text: "# 模块说明"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,9 +110,45 @@ func TestApplySourceCommentsPythonDocstringNotDemoted(t *testing.T) {
 	}
 }
 
+func TestApplySourceCommentsRejectsGoRawStringInteriorAndAllowsTokenBoundaries(t *testing.T) {
+	source := "package sample\nfunc Value() string {\n\tquery := `first\nsecond\nthird\n`\n\treturn query\n}\n"
+	for _, line := range []int{4, 5, 6} {
+		for _, operation := range []string{"insert", "replace"} {
+			if _, err := (Tools{}).ApplySourceComments(context.Background(), "Go", source, []model.AnalysisComment{{Line: line, Operation: operation, Text: "// 不得写入字符串"}}); err == nil || !strings.Contains(err.Error(), "多行字符串 token 内") {
+				t.Fatalf("line=%d operation=%s err=%v, want raw-string interior rejection", line, operation, err)
+			}
+		}
+	}
+	for _, line := range []int{3, 7} {
+		if _, err := (Tools{}).ApplySourceComments(context.Background(), "Go", source, []model.AnalysisComment{{Line: line, Operation: "insert", Text: "// 字符串外说明"}}); err != nil {
+			t.Fatalf("line=%d err=%v, want insertion outside raw string", line, err)
+		}
+	}
+}
+
+func TestApplySourceCommentsRejectsPythonMultilineStringInterior(t *testing.T) {
+	cases := []struct {
+		source string
+		lines  []int
+	}{
+		{source: "value = \"\"\"first\nmiddle\nlast\"\"\"\nprint(value)\n", lines: []int{2, 3}},
+		{source: "def value():\n    \"\"\"first\n    middle\n    last\"\"\"\n    return 1\n", lines: []int{3, 4}},
+	}
+	for _, item := range cases {
+		for _, line := range item.lines {
+			if _, err := (Tools{}).ApplySourceComments(context.Background(), "Python", item.source, []model.AnalysisComment{{Line: line, Operation: "insert", Text: "# 不得写入字符串"}}); err == nil || !strings.Contains(err.Error(), "多行字符串 token 内") {
+				t.Fatalf("line=%d source=%q err=%v, want Python STRING interior rejection", line, item.source, err)
+			}
+		}
+	}
+	if _, err := (Tools{}).ApplySourceComments(context.Background(), "Python", cases[0].source, []model.AnalysisComment{{Line: 1, Operation: "insert", Text: "# 字符串起始行之前"}}); err != nil {
+		t.Fatalf("insertion before Python STRING token failed: %v", err)
+	}
+}
+
 func TestApplySourceCommentsProtectsPythonCodingCookie(t *testing.T) {
 	source := "# -*- coding: utf-8 -*-\nimport os\n"
-	if _, err := (Tools{}).ApplySourceComments("Python", source, []model.AnalysisComment{{Line: 2, Operation: "replace", Text: "# 替换"}}); err == nil || !strings.Contains(err.Error(), "受保护") {
+	if _, err := (Tools{}).ApplySourceComments(context.Background(), "Python", source, []model.AnalysisComment{{Line: 2, Operation: "replace", Text: "# 替换"}}); err == nil || !strings.Contains(err.Error(), "受保护") {
 		t.Fatalf("err=%v, want coding cookie protection", err)
 	}
 }
@@ -127,7 +163,7 @@ func TestApplySourceCommentsRejectsInvalidEntries(t *testing.T) {
 		{Line: 2, Operation: "insert", Text: "func Evil() {}"},
 		{Line: 2, Operation: "insert", Text: "// ok\n\ncode"},
 	} {
-		if _, err := (Tools{}).ApplySourceComments("Go", source, []model.AnalysisComment{comment}); err == nil {
+		if _, err := (Tools{}).ApplySourceComments(context.Background(), "Go", source, []model.AnalysisComment{comment}); err == nil {
 			t.Fatalf("comment=%+v unexpectedly accepted", comment)
 		}
 	}
@@ -135,7 +171,7 @@ func TestApplySourceCommentsRejectsInvalidEntries(t *testing.T) {
 
 func TestApplySourceCommentsPreservesEOF(t *testing.T) {
 	for _, source := range []string{"package sample\nfunc Value() {}\n", "package sample\nfunc Value() {}"} {
-		result, err := (Tools{}).ApplySourceComments("Go", source, []model.AnalysisComment{{Line: 2, Operation: "insert", Text: "// 说明"}})
+		result, err := (Tools{}).ApplySourceComments(context.Background(), "Go", source, []model.AnalysisComment{{Line: 2, Operation: "insert", Text: "// 说明"}})
 		if err != nil {
 			t.Fatal(err)
 		}

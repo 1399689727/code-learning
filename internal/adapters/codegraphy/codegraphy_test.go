@@ -213,6 +213,20 @@ func TestBuildProjectMapUsesExistingCLIWithoutInstalling(t *testing.T) {
 	}
 }
 
+func TestSearchSymbolReturnsOnlyExactSymbolEvidence(t *testing.T) {
+	runner := &fakeRunner{paths: map[string]bool{"codegraphy": true}, searchJSON: `{"ok":true,"command":"search","data":{"matches":[{"type":"symbol","symbol":{"id":"go/inst/resolve_dao.go#DeleteInvalidHostnameResolves:function","name":"DeleteInvalidHostnameResolves","kind":"function","filePath":"go/inst/resolve_dao.go"}},{"type":"symbol","symbol":{"id":"go/other/resolve.go#DeleteInvalidHostnameResolves:function","name":"DeleteInvalidHostnameResolves","kind":"function","filePath":"go/other/resolve.go"}},{"type":"text","filePath":"go/logic/orchestrator.go","line":720}]}}`}
+	evidence, err := (Service{Runner: runner}).SearchSymbol(context.Background(), "/tmp/sample", "DeleteInvalidHostnameResolves")
+	if err != nil || len(evidence) != 2 {
+		t.Fatalf("SearchSymbol() evidence=%+v error=%v, want two exact declarations", evidence, err)
+	}
+	if evidence[0].Path != "go/inst/resolve_dao.go" || evidence[0].Name != "DeleteInvalidHostnameResolves" || evidence[0].Source != "codegraphy" {
+		t.Fatalf("unexpected evidence: %+v", evidence)
+	}
+	if len(runner.calls) != 1 || !reflect.DeepEqual(runner.calls[0], []string{"codegraphy", "-C", "/tmp/sample", "search", "--limit", "100", "DeleteInvalidHostnameResolves"}) {
+		t.Fatalf("search command = %#v", runner.calls)
+	}
+}
+
 func TestBuildProjectMapInitializesMissingSettingsAndCache(t *testing.T) {
 	runner := &fakeRunner{paths: map[string]bool{"node": true, "codegraphy": true}, version: "v24.0.0", cacheState: "missing", settingsMissing: true}
 	repairer := &fakeRepairer{actions: []model.CodeGraphyRepairAction{model.CodeGraphyRepairIndex}}

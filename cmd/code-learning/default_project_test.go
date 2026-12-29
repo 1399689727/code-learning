@@ -173,11 +173,11 @@ func TestDefaultProjectWorkflow(t *testing.T) {
 	if _, err := execute("clean", alpha); err != nil {
 		t.Fatal(err)
 	}
-	check([]string{"--all"}, []string{"BetaPending"}, []string{"AlphaPending", "AlphaLearned"})
+	check([]string{"--all"}, nil, []string{"BetaPending", "AlphaPending", "AlphaLearned"})
 	store = openCleanTestStore(t, home)
 	defer store.Close()
 	name, err := store.DefaultProject()
-	if err != nil || name != "" {
+	if err != nil || name != "alpha" {
 		t.Fatalf("default after clean = %q, error = %v", name, err)
 	}
 }

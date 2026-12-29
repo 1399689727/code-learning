@@ -625,49 +625,35 @@ func (s *Store) Projects() ([]model.Project, error) {
 	return projects, nil
 }
 
-// DeleteProject 在一个事务中删除项目、所属主题和学习材料快照。
-//
-// name 必须与已登记项目名称完全相同。成功时返回删除的主题数；项目不存在或删除、提交失败时会回滚并返回错误。
-func (s *Store) DeleteProject(name string) (int, error) {
+// DeleteLearningData 在一个事务中删除项目主题和学习材料，保留项目及默认项目设置。
+func (s *Store) DeleteLearningData(name string) (int, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return 0, fmt.Errorf("开启项目清理事务失败: %w", err)
+		return 0, fmt.Errorf("开启学习数据清理事务失败: %w", err)
 	}
 	defer tx.Rollback()
-
 	var projectID int64
-	if err := tx.QueryRow(`SELECT project_id FROM projects WHERE name=?`, name).Scan(&projectID); err != nil {
+	if err := tx.QueryRow(`SELECT project_id FROM projects WHERE name = ?`, name).Scan(&projectID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, fmt.Errorf("未找到已登记项目 %q", name)
 		}
 		return 0, fmt.Errorf("查询待清理项目失败: %w", err)
 	}
 	var topicCount int
-	if err := tx.QueryRow(`SELECT count(*) FROM topics WHERE project_id=?`, projectID).Scan(&topicCount); err != nil {
+	if err := tx.QueryRow(`SELECT count(*) FROM topics WHERE project_id = ?`, projectID).Scan(&topicCount); err != nil {
 		return 0, fmt.Errorf("统计项目主题失败: %w", err)
 	}
-	if _, err := tx.Exec(`UPDATE cli_settings SET default_topic_id=NULL WHERE default_topic_id IN (SELECT topic_id FROM topics WHERE project_id=?)`, projectID); err != nil {
-		return 0, fmt.Errorf("清除默认主题失败: %w", err)
+	if _, err := tx.Exec(`UPDATE cli_settings SET default_topic_id = NULL WHERE default_topic_id IN (SELECT topic_id FROM topics WHERE project_id = ?)`, projectID); err != nil {
+		return 0, fmt.Errorf("清除已删除主题的默认主题设置失败: %w", err)
 	}
-	if _, err := tx.Exec(`DELETE FROM learning_materials WHERE topic_id IN (SELECT topic_id FROM topics WHERE project_id=?)`, projectID); err != nil {
-		return 0, fmt.Errorf("删除项目材料快照失败: %w", err)
+	if _, err := tx.Exec(`DELETE FROM learning_materials WHERE topic_id IN (SELECT topic_id FROM topics WHERE project_id = ?)`, projectID); err != nil {
+		return 0, fmt.Errorf("删除项目学习材料失败: %w", err)
 	}
-	if _, err := tx.Exec(`DELETE FROM topics WHERE project_id=?`, projectID); err != nil {
+	if _, err := tx.Exec(`DELETE FROM topics WHERE project_id = ?`, projectID); err != nil {
 		return 0, fmt.Errorf("删除项目主题失败: %w", err)
 	}
-	result, err := tx.Exec(`DELETE FROM projects WHERE project_id=?`, projectID)
-	if err != nil {
-		return 0, fmt.Errorf("删除项目记录失败: %w", err)
-	}
-	deleted, err := result.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("读取项目删除结果失败: %w", err)
-	}
-	if deleted != 1 {
-		return 0, fmt.Errorf("项目 %q 删除数量异常: %d", name, deleted)
-	}
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("提交项目清理事务失败: %w", err)
+		return 0, fmt.Errorf("提交学习数据清理事务失败: %w", err)
 	}
 	return topicCount, nil
 }

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +23,51 @@ type testAgent struct {
 	docs, annotations int
 	synthesis         string
 	generateErr       error
+}
+
+type referenceCorrectionAgent struct {
+	testAgent
+	documents         []model.AnalysisDocument
+	correctionCalls   int
+	issues            []model.AnalysisReferenceIssue
+	evidence          []model.AnalysisSymbolEvidence
+	evidenceNotes     []string
+	correctedLocation string
+	correctionErr     error
+}
+
+func (agent *referenceCorrectionAgent) GenerateAnalysisDocuments(context.Context, string, string, string, string) ([]model.AnalysisDocument, error) {
+	agent.docs++
+	return append([]model.AnalysisDocument(nil), agent.documents...), nil
+}
+
+func (agent *referenceCorrectionAgent) CorrectAnalysisReferences(_ context.Context, projectPath, _ string, issues []model.AnalysisReferenceIssue, evidence []model.AnalysisSymbolEvidence, notes []string) (model.AnalysisReferenceCorrections, error) {
+	agent.correctionCalls++
+	agent.issues = append([]model.AnalysisReferenceIssue(nil), issues...)
+	agent.evidence = append([]model.AnalysisSymbolEvidence(nil), evidence...)
+	agent.evidenceNotes = append([]string(nil), notes...)
+	if agent.correctionErr != nil {
+		return model.AnalysisReferenceCorrections{}, agent.correctionErr
+	}
+	correctedLocation := agent.correctedLocation
+	if correctedLocation == "" {
+		correctedLocation = "main.go#Value"
+	}
+	corrections := model.AnalysisReferenceCorrections{ProjectPath: projectPath}
+	for _, issue := range issues {
+		corrections.Corrections = append(corrections.Corrections, model.AnalysisReferenceCorrection{DocumentPath: issue.DocumentPath, Original: issue.Original, Corrected: correctedLocation})
+	}
+	return corrections, nil
+}
+
+type referenceSearchGraph struct {
+	testGraph
+	searches []string
+}
+
+func (graph *referenceSearchGraph) SearchSymbol(_ context.Context, _, symbol string) ([]model.AnalysisSymbolEvidence, error) {
+	graph.searches = append(graph.searches, symbol)
+	return []model.AnalysisSymbolEvidence{{Source: "codegraphy", ID: "main.go#Value:function", Path: "main.go", Name: symbol, Kind: "function"}}, nil
 }
 
 func (a *testAgent) GenerateAnalysisDocuments(_ context.Context, _, _, _, synthesis string) ([]model.AnalysisDocument, error) {
@@ -50,6 +97,9 @@ func (agent *correctionAgent) AnnotateSourceComments(ctx context.Context, instru
 	agent.attempts = append(agent.attempts, ports.AnnotationAttemptFromContext(ctx))
 	if agent.mode == "wrong-path" {
 		return model.AnalysisComments{Path: "other.go", Comments: []model.AnalysisComment{{Line: 1, Operation: "insert", Text: "// 注释"}}}, nil
+	}
+	if agent.mode == "string-interior-always" || (agent.mode == "string-interior-retry" && agent.calls == 1) {
+		return model.AnalysisComments{Path: path, Comments: []model.AnalysisComment{{Line: 4, Operation: "insert", Text: "// 字符串内部候选"}}}, nil
 	}
 	if agent.mode == "always-invalid" || (agent.mode == "retry-success" && agent.calls == 1) {
 		return model.AnalysisComments{Path: path, Comments: []model.AnalysisComment{{Line: 9999, Operation: "insert", Text: "// sensitive-candidate"}}}, nil
@@ -103,6 +153,9 @@ func (s *testStore) Projects() ([]model.Project, error) {
 func (s *testStore) RegisterProject(p model.Project) (model.Project, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if p.ID == "" {
+		p.ID = "P0001"
+	}
 	s.project = p
 	return p, nil
 }
@@ -137,6 +190,44 @@ func (s *testStore) RecordAnalysisRepairEvent(event model.AnalysisRepairEvent) e
 	defer s.mu.Unlock()
 	s.repairEvents = append(s.repairEvents, event)
 	return nil
+}
+
+func (s *testStore) AnalysisRunsByStage(projectPath string, stages []string) ([]model.AnalysisRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var runs []model.AnalysisRun
+	for _, run := range s.runs {
+		if run.ProjectPath != projectPath {
+			continue
+		}
+		for _, stage := range stages {
+			if run.Stage == stage {
+				runs = append(runs, run)
+				break
+			}
+		}
+	}
+	sort.Slice(runs, func(i, j int) bool { return runs[i].ID < runs[j].ID })
+	return runs, nil
+}
+
+func (s *testStore) DeleteAnalysisRuns(projectPath string, stages []string) (int, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	deleted := 0
+	for key, run := range s.runs {
+		if run.ProjectPath != projectPath {
+			continue
+		}
+		for _, stage := range stages {
+			if run.Stage == stage {
+				delete(s.runs, key)
+				deleted++
+				break
+			}
+		}
+	}
+	return deleted, 0, nil
 }
 func (s *testStore) RecoverInterruptedAnalysisAttempts() error { return nil }
 
@@ -275,6 +366,32 @@ func TestRunUsesSnapshotForIdempotentReplayAndRegeneratesChangedSource(t *testin
 	}
 	if agent.annotations == annotationCalls {
 		t.Fatal("changed source did not trigger annotation generation")
+	}
+}
+
+func TestRunModeAcceptsRegisteredProjectNameAndID(t *testing.T) {
+	root, standards := createGoFixture(t, map[string]string{"main.go": "package sample\nfunc Value() {}\n"})
+	store := &testStore{}
+	service := Service{Agent: &testAgent{}, Store: store, Sources: projectanalysis.Tools{}, Languages: projectcontext.Service{}, StandardsDir: standards}
+	if _, err := service.RunMode(context.Background(), root, StageComment); err != nil {
+		t.Fatalf("initial absolute-path Analyze failed: %v", err)
+	}
+	project := store.project
+	for _, selector := range []string{project.Name, project.ID} {
+		if _, err := service.RunMode(context.Background(), selector, StageComment); err != nil {
+			t.Errorf("RunMode(%q) error = %v", selector, err)
+		}
+	}
+}
+
+func TestRunModeDoesNotAutoRegisterUnknownProjectName(t *testing.T) {
+	store := &testStore{}
+	service := Service{Agent: &testAgent{}, Store: store, Sources: projectanalysis.Tools{}, Languages: projectcontext.Service{}}
+	if _, err := service.RunMode(context.Background(), "unknown-project", StageComment); err == nil || !strings.Contains(err.Error(), "未找到已登记项目") {
+		t.Fatalf("unknown name was treated as a new path: %v", err)
+	}
+	if store.project.Name != "" {
+		t.Fatalf("unknown name was auto-registered: %+v", store.project)
 	}
 }
 
@@ -492,6 +609,142 @@ func TestRunCommentRetriesInvalidCommentListOnceAndSavesCorrectedSource(t *testi
 	content, readErr := os.ReadFile(filepath.Join(root, "main.go"))
 	if readErr != nil || !strings.Contains(string(content), "// 注释") || !strings.Contains(string(content), "return \"ok\"") {
 		t.Fatalf("corrected source was not synchronized: content=%q error=%v", content, readErr)
+	}
+}
+
+func TestRunCommentRetriesStringInteriorCommentAndSavesSafeCandidate(t *testing.T) {
+	original := "package sample\nfunc Value() string {\n\tquery := `first\nsecond\nthird\n`\n\treturn query\n}\n"
+	root, standards := createGoFixture(t, map[string]string{"main.go": original})
+	store := &testStore{}
+	agent := &correctionAgent{mode: "string-interior-retry"}
+	service := Service{Agent: agent, Store: store, Sources: projectanalysis.Tools{}, Languages: projectcontext.Service{}, StandardsDir: standards}
+	result, err := service.RunMode(context.Background(), root, StageComment)
+	if err != nil {
+		t.Fatalf("RunMode() error = %v", err)
+	}
+	if agent.calls != 2 || result.Run.ID == 0 || len(result.Synced) != 1 {
+		t.Fatalf("calls=%d run=%+v synced=%v, want one safe corrective retry", agent.calls, result.Run, result.Synced)
+	}
+	if len(agent.attempts) != 2 || !strings.Contains(agent.attempts[1].Feedback, "多行字符串 token 内") {
+		t.Fatalf("correction feedback does not identify string-token boundary: %+v", agent.attempts)
+	}
+	content, err := os.ReadFile(filepath.Join(root, "main.go"))
+	if err != nil || !strings.Contains(string(content), "// 注释\npackage sample") || !strings.Contains(string(content), "`first\nsecond\nthird\n`") {
+		t.Fatalf("safe retry did not preserve raw string: content=%q error=%v", content, err)
+	}
+}
+
+func TestRunCommentStringInteriorCorrectionBudgetExhaustionDoesNotPersist(t *testing.T) {
+	original := "package sample\nfunc Value() string {\n\tquery := `first\nsecond\nthird\n`\n\treturn query\n}\n"
+	root, standards := createGoFixture(t, map[string]string{"main.go": original})
+	store := &testStore{}
+	agent := &correctionAgent{mode: "string-interior-always"}
+	service := Service{Agent: agent, Store: store, Sources: projectanalysis.Tools{}, Languages: projectcontext.Service{}, StandardsDir: standards}
+	result, err := service.RunMode(context.Background(), root, StageComment)
+	if err == nil || !strings.Contains(err.Error(), "多行字符串 token 内") || agent.calls != 3 {
+		t.Fatalf("RunMode() error=%v calls=%d, want exhausted safe correction budget", err, agent.calls)
+	}
+	store.mu.Lock()
+	_, saved := store.runs["comment"]
+	checkpointCount := len(store.checkpoints)
+	store.mu.Unlock()
+	content, readErr := os.ReadFile(filepath.Join(root, "main.go"))
+	if saved || checkpointCount != 0 || result.Run.ID != 0 || readErr != nil || string(content) != original {
+		t.Fatalf("unsafe candidate persisted: saved=%t checkpoints=%d run=%+v source=%q readErr=%v", saved, checkpointCount, result.Run, content, readErr)
+	}
+}
+
+func TestRunSDDCorrectsAllInvalidReferencesWithOneEvidenceBackedRequest(t *testing.T) {
+	root, standards := createGoFixture(t, map[string]string{"main.go": "package sample\nfunc Value() string { return \"ok\" }\n"})
+	documents := []model.AnalysisDocument{
+		{Path: "Documents/SDD/README.md", Content: "导读正文保持不变", SourceLocations: []string{"missing.go#Value"}},
+		{Path: "Documents/SDD/constitution.md", Content: "原则正文保持不变", SourceLocations: []string{"main.go#Missing"}},
+		{Path: "Documents/SDD/architecture.md", Content: "架构依据", SourceLocations: []string{"main.go#Value"}},
+		{Path: "Documents/SDD/specs/system-baseline.md", Content: "系统基线", SourceLocations: []string{"main.go#Value"}},
+		{Path: "Documents/SDD/specs/core.md", Content: "核心流程", SourceLocations: []string{"main.go#Value"}},
+	}
+	store := &testStore{}
+	agent := &referenceCorrectionAgent{documents: documents}
+	graph := &referenceSearchGraph{}
+	var phases []string
+	service := Service{Agent: agent, Store: store, Sources: projectanalysis.Tools{}, Graph: graph, Languages: projectcontext.Service{}, StandardsDir: standards, OnProgress: func(progress Progress) {
+		if progress.Phase != "" {
+			phases = append(phases, progress.Phase)
+		}
+	}}
+	result, err := service.RunMode(context.Background(), root, StageSDD)
+	if err != nil {
+		t.Fatalf("RunMode() error = %v", err)
+	}
+	if agent.docs != 1 || agent.correctionCalls != 1 || len(agent.issues) != 2 {
+		t.Fatalf("generation calls=%d correction calls=%d issues=%+v, want one generation, one correction and both invalid refs", agent.docs, agent.correctionCalls, agent.issues)
+	}
+	if len(agent.evidence) < 2 || len(graph.searches) != 2 {
+		t.Fatalf("evidence=%+v CodeGraph searches=%v, want source and CodeGraphy evidence", agent.evidence, graph.searches)
+	}
+	if result.Run.ID == 0 || len(result.Run.Artifacts) < 5 {
+		t.Fatalf("corrected SDD was not persisted: %+v", result.Run)
+	}
+	readme := result.Run.Artifacts[0].After
+	if !strings.Contains(readme, "导读正文保持不变") || !strings.Contains(readme, "main.go#Value") || strings.Contains(readme, "missing.go#Value") {
+		t.Fatalf("reference correction changed content or kept invalid path: %q", readme)
+	}
+	for _, phase := range []string{"CodeGraphy 检查与修复", "源码准备", "Qwen SDD 生成", "Qwen 引用纠正请求", "源码引用校验与纠正", "持久化与同步"} {
+		if !slices.Contains(phases, phase) {
+			t.Errorf("missing elapsed phase %q in %v", phase, phases)
+		}
+	}
+}
+
+func TestRunSDDReferenceCorrectionFailureDoesNotPersistOrWriteTarget(t *testing.T) {
+	root, standards := createGoFixture(t, map[string]string{"main.go": "package sample\nfunc Value() string { return \"ok\" }\n"})
+	documents := []model.AnalysisDocument{
+		{Path: "Documents/SDD/README.md", Content: "导读正文", SourceLocations: []string{"missing.go#Value"}},
+		{Path: "Documents/SDD/constitution.md", Content: "原则正文", SourceLocations: []string{"main.go#Missing"}},
+		{Path: "Documents/SDD/architecture.md", Content: "架构依据", SourceLocations: []string{"main.go#Value"}},
+		{Path: "Documents/SDD/specs/system-baseline.md", Content: "系统基线", SourceLocations: []string{"main.go#Value"}},
+		{Path: "Documents/SDD/specs/core.md", Content: "核心流程", SourceLocations: []string{"main.go#Value"}},
+	}
+	store := &testStore{}
+	agent := &referenceCorrectionAgent{documents: documents, correctionErr: errors.New("temporary Qwen failure")}
+	service := Service{Agent: agent, Store: store, Sources: projectanalysis.Tools{}, Graph: &referenceSearchGraph{}, Languages: projectcontext.Service{}, StandardsDir: standards}
+	result, err := service.RunMode(context.Background(), root, StageSDD)
+	if err == nil || !strings.Contains(err.Error(), "引用纠正请求失败") || agent.docs != 1 || agent.correctionCalls != 1 {
+		t.Fatalf("RunMode() error=%v generation=%d correction=%d", err, agent.docs, agent.correctionCalls)
+	}
+	store.mu.Lock()
+	runs := len(store.runs)
+	checkpoints := len(store.checkpoints)
+	store.mu.Unlock()
+	_, statErr := os.Stat(filepath.Join(root, "Documents", "SDD"))
+	if runs != 0 || checkpoints != 0 || result.Run.ID != 0 || !os.IsNotExist(statErr) {
+		t.Fatalf("failed correction persisted output: runs=%d checkpoints=%d result=%+v targetStat=%v", runs, checkpoints, result.Run, statErr)
+	}
+}
+
+func TestRunSDDInvalidCorrectionDoesNotPersistOrWriteTarget(t *testing.T) {
+	root, standards := createGoFixture(t, map[string]string{"main.go": "package sample\nfunc Value() string { return \"ok\" }\n"})
+	documents := []model.AnalysisDocument{
+		{Path: "Documents/SDD/README.md", Content: "导读正文", SourceLocations: []string{"missing.go#Value"}},
+		{Path: "Documents/SDD/constitution.md", Content: "原则正文", SourceLocations: []string{"main.go#Missing"}},
+		{Path: "Documents/SDD/architecture.md", Content: "架构依据", SourceLocations: []string{"main.go#Value"}},
+		{Path: "Documents/SDD/specs/system-baseline.md", Content: "系统基线", SourceLocations: []string{"main.go#Value"}},
+		{Path: "Documents/SDD/specs/core.md", Content: "核心流程", SourceLocations: []string{"main.go#Value"}},
+	}
+	store := &testStore{}
+	agent := &referenceCorrectionAgent{documents: documents, correctedLocation: "missing.go#StillMissing"}
+	service := Service{Agent: agent, Store: store, Sources: projectanalysis.Tools{}, Graph: &referenceSearchGraph{}, Languages: projectcontext.Service{}, StandardsDir: standards}
+	result, err := service.RunMode(context.Background(), root, StageSDD)
+	if err == nil || !strings.Contains(err.Error(), "纠正后仍有无效源码引用") || agent.docs != 1 || agent.correctionCalls != 1 {
+		t.Fatalf("RunMode() error=%v generation=%d correction=%d", err, agent.docs, agent.correctionCalls)
+	}
+	store.mu.Lock()
+	runs := len(store.runs)
+	checkpoints := len(store.checkpoints)
+	store.mu.Unlock()
+	_, statErr := os.Stat(filepath.Join(root, "Documents", "SDD"))
+	if runs != 0 || checkpoints != 0 || result.Run.ID != 0 || !os.IsNotExist(statErr) {
+		t.Fatalf("invalid correction persisted output: runs=%d checkpoints=%d result=%+v targetStat=%v", runs, checkpoints, result.Run, statErr)
 	}
 }
 

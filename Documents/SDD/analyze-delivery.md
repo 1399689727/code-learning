@@ -2,9 +2,9 @@
 
 ## 关联任务与状态
 
-- 任务：[Analyze 项目分析与三级源码注释](tasks.md#analyze-与-qwen-配置)。实现已落地，待验收。
+- 任务：[Analyze 项目分析与三级源码注释](tasks.md#analyze-与-qwen-配置)。核心流程本地验收通过；Comment-only 协议已完成 orchestrator 124/124 文件真实运行。T017 新增的 SDD 引用纠正分支尚未做真实 Qwen 验收。
 - 规格：[Analyze 流程总览](specs/analyze.md)、[SDD 阶段](specs/analyze-sdd.md)和[comment 阶段](specs/analyze-comment.md)。
-- 本记录包括本地实现、临时项目真实 Qwen 端到端验证和目标项目全量验证状态；临时 fixture 通过不等于 `/Users/wecash/go/orchestrator` 全量验收通过。
+- 本记录按任务保留改动和验证历史；首页状态区分本地测试、历史真实运行和当前仍未真实验证的分支。SDD 一次完整生成曾在 discovery 真实通过，T017 新的错误引用纠正分支尚未触发。
 
 ## 文件变更
 
@@ -195,7 +195,7 @@
 
 验证：Go 1.21 下全量 `go test -count=1 ./cmd/... ./internal/...`、`go vet ./cmd/... ./internal/...`、CLI build 和 `git diff --check` 通过。
 
-### T014 Analyze-comment 注释-only 协议（实现完成，失败文件真实验证通过）
+### T014 Analyze-comment 注释-only 协议（验收通过）
 
 背景：T013 全文件重发在真实 orchestrator 运行中于 `go/inst/instance_dao_test.go` 耗尽 3 次预算。只读复现与精确 diff 证明根因是模型数错长 SQL VALUES 列表的 `?` 占位符（原文 12 个、候选 10 个，两处），属 LLM 精确计数弱项，温度/提示词/纠正反馈均无法可靠修复。用户确认改为"模型只出注释、工程组装文件"。
 
@@ -217,9 +217,100 @@
 
 验证：Go 1.21 下全量 `go test -count=1 ./cmd/... ./internal/...`、`go vet ./cmd/... ./internal/...`、CLI build 通过。checkpoint 保存组装后完整文件，与旧格式一致，T013 运行已验证的 checkpoint 可续跑复用。
 
+#### 端到端验收（2026-12-28，用户真实运行）
+
+orchestrator 完整 `analyze-comment`：attempt 27 于 11:22→11:31（约 9 分钟）succeeded 124/124，run 7 提交 124 个 artifact；曾失败的 `instance_dao_test.go` 已写回文件级注释，`instance_dao.go` 含 784 行注释。后续重复运行（attempt 28/31）源码与标准摘要未变，按幂等重放复用 run 7 快照，约 1 秒完成、无模型调用，仅重新同步目标文件；检查点在完整运行提交后按设计清空。T014 验收通过。
+
 ## 待验收与后续
 
 - T004 配置路径与中央数据目录分离已完成，并通过临时真实模型运行验证。
 - T003 本地实现、目录备份/重建和小项目真实 Qwen 流程已通过；`/Users/wecash/go/orchestrator` 的 699 文件全量生成仍未验收。任务状态见[唯一任务清单](tasks.md#analyze-与-qwen-配置)。
 - T012/T013 本地实现、测试和只读真实模型校准已完成；T013 全文件重发响应由 T014 替代。
-- T014 注释-only 协议本地实现、测试和失败文件真实只读验证已完成；目标项目完整 `analyze-comment` 真实写回运行未执行，不记为端到端验收通过。
+- T014 注释-only 协议已验收通过：本地测试、失败文件只读验证和 orchestrator 完整真实运行（124/124）均完成。
+
+### T015 Analyze 生成内容清理命令
+
+| 文件 | 修改内容与原因 |
+| --- | --- |
+| `/Users/wecash/go/code-learning/cmd/code-learning/command.go`、`commands.go`、`dependencies.go` | 增加独立 `analyze-clean <项目绝对路径> [--stage sdd|comment|all]` 命令、参数解析、输出和 SQLite 用例组装。 |
+| `/Users/wecash/go/code-learning/internal/app/analyze/clean.go` | 校验项目登记；按阶段还原源码或备份 SDD；文件操作成功后删除匹配运行记录。源码还原受最新生成 hash 保护，用户改动文件只报告跳过。 |
+| `/Users/wecash/go/code-learning/internal/adapters/sqlite/analysis_clean.go` | 按阶段读取 Analyze 运行与文件快照，在事务中删除运行及对应检查点；快照级联删除，执行历史保留。 |
+| `/Users/wecash/go/code-learning/internal/adapters/projectanalysis/sdd_tree.go`、`source.go` | 提供 SDD 目录唯一备份路径与源码 hash 校验后的原子写回。 |
+| `/Users/wecash/go/code-learning/internal/app/analyze/clean_test.go`、`internal/adapters/sqlite/analysis_clean_test.go`、`cmd/code-learning/analyze_cli_test.go` | 覆盖还原、用户编辑保护、SDD 备份、阶段选择、数据库事务、参数解析和终端汇报。 |
+| `/Users/wecash/go/code-learning/Documents/SDD/specs/analyze-clean.md`、`tasks.md` | 记录独立命令行为、数据边界、失败处理、验收条件和任务状态。 |
+
+验证：Go 1.21 下 `go test ./internal/app/analyze ./internal/adapters/sqlite ./cmd/code-learning` 通过。未对真实项目执行清理命令；该操作会改动目标项目的 SDD 目录、可能还原源码并清除对应 Analyze 快照。
+
+### T016 Analyze-comment 多行字符串词法保护
+
+| 文件 | 修改内容与原因 |
+| --- | --- |
+| `/Users/wecash/go/code-learning/internal/adapters/projectanalysis/string_span.go` | 新增 Go scanner 与 Python `tokenize` 字符串范围识别；跨行 token 起始行之后至结束行均标为不可插入注释。 |
+| `/Users/wecash/go/code-learning/internal/adapters/projectanalysis/comment_insert.go` | 组装前拒绝落入多行字符串 token 的注释目标，避免注释变成 Go raw string 或 Python 多行字符串正文。 |
+| `/Users/wecash/go/code-learning/internal/app/analyze/analyze.go`、`correction.go` | 将 context 传入注释组装词法扫描；保护错误沿现有有界纠正预算反馈模型。 |
+| `/Users/wecash/go/code-learning/internal/adapters/projectanalysis/comment_insert_test.go`、`internal/app/analyze/analyze_test.go` | 覆盖 Go raw string、Python 多行字符串/docstring 的 token 内外位置、纠正后成功及预算耗尽不落盘。 |
+| `/Users/wecash/go/code-learning/Documents/SDD/specs/analyze-comment.md`、`tasks.md` | 将词法范围保护与纠正失败边界写入规格和 T016 验收记录。 |
+
+报错关系：`pool_dao.go` 的 139–148 行是多行 SQL raw string；STRING token mismatch 表示组装结果中的字符串 token 文本与原文不一致。仅凭错误日志不能确定模型返回的具体目标行，但在现有 assembler 未识别字符串 token 行范围时，注释可能插入 raw string 正文，导致 token 校验发现差异。T016 通过词法 token 范围拒绝这种候选，让已有纠正流程要求模型改选字符串外的代码行。
+
+验证：Go 1.21 下 `go test ./internal/adapters/projectanalysis ./internal/app/analyze ./internal/adapters/qwen` 通过。尚未运行真实 Qwen 只读校准，也未对 orchestrator 做源码写回验收。
+
+### T017 Analyze SDD 引用纠正与阶段耗时（本地实现和验收完成）
+
+| 文件 | 修改内容与原因 |
+| --- | --- |
+| `/Users/wecash/go/code-learning/internal/model/analysis.go` | 增加无效引用、符号证据和引用纠正结果模型，供 app 与 Qwen adapter 共享明确契约。 |
+| `/Users/wecash/go/code-learning/internal/app/analyze/analyze.go`、`references.go` | 维持一次完整 SDD 生成请求；汇总全部坏引用，附本地声明索引和 CodeGraphy 精确搜索证据，只发一次引用纠正请求，随后对所有引用重新校验。纠正失败或仍有错误时在保存 checkpoint、成功 run 和目标文件之前退出。增加 CodeGraphy、源码准备、Qwen 生成、引用校验/纠正、持久化/同步阶段耗时；纠正请求耗时单独上报。 |
+| `/Users/wecash/go/code-learning/internal/adapters/projectanalysis/reference_index.go`、`source.go` | 通过 Go AST 或 Python AST 从已扫描源码中收集函数、方法、类型、值和字段声明证据；不可解析文件以说明返回，不推测符号。 |
+| `/Users/wecash/go/code-learning/internal/adapters/codegraphy/codegraphy.go` | 增加失败路径精确符号搜索；限制符号数量和总搜索时间，并把失败作为证据备注交给 Qwen。 |
+| `/Users/wecash/go/code-learning/internal/adapters/qwen/analyze.go` | 增加专用结构化引用纠正工具；只允许返回文档路径、原引用和新引用，不输出或改写正文。 |
+| `/Users/wecash/go/code-learning/cmd/code-learning/commands.go` | 在终端报告阶段耗时、失败结果和 Analyze 总耗时。 |
+| `/Users/wecash/go/code-learning/internal/app/analyze/analyze_test.go`、`internal/adapters/projectanalysis/references_test.go`、`internal/adapters/codegraphy/codegraphy_test.go`、`internal/adapters/qwen/client_test.go`、`cmd/code-learning/analyze_cli_test.go` | 覆盖多处坏引用合并、单次纠正、证据传递、正文保持、纠正失败与纠正后仍无效时无成功快照/检查点/目标目录写入，以及阶段耗时和 Qwen schema。 |
+| `/Users/wecash/go/code-learning/Documents/SDD/specs/analyze-sdd.md`、`specs/analyze.md`、`tasks.md` | 同步失败边界、引用纠正规则、时序和验收条件；更新任务状态。 |
+
+验证：Go 1.21 下 `go test -count=1 ./cmd/... ./internal/...`、`go vet ./cmd/... ./internal/...`、`go build ./cmd/... ./internal/...`、`gofmt -d` 和 `git diff --check` 通过。未对 `/Users/wecash/go/orchestrator` 发起真实 Qwen 写入请求；其端到端效果仍待独立验收。
+
+### T018 Analyze 阶段参数与兼容入口
+
+| 文件 | 修改内容与原因 |
+| --- | --- |
+| `/Users/wecash/go/code-learning/cmd/code-learning/command.go` | 为 `analyze` 增加 `--stage sdd|comment|all`；默认 `all` 映射为现有完整流程 `full`，选项可置于路径前后。保留旧命令解析。 |
+| `/Users/wecash/go/code-learning/cmd/code-learning/analyze_cli_test.go` | 覆盖默认值、各阶段映射、选项位置、无效输入、兼容入口和帮助文本。 |
+| `/Users/wecash/go/code-learning/cmd/code-learning/commands.go` | 更新 CLI 帮助，显示统一入口和默认阶段。 |
+| `/Users/wecash/go/code-learning/README.md`、`Documents/SDD/specs/analyze.md`、`Documents/SDD/specs/system-baseline.md`、`Documents/SDD/tasks.md` | 同步命令形态、兼容关系、默认行为和任务状态。 |
+
+验收：Go 1.21 下 CLI 参数测试及 `go test ./cmd/... ./internal/...`、`go vet ./cmd/... ./internal/...`、`go build ./cmd/... ./internal/...` 通过。未运行真实 Qwen 或对目标项目写入。
+
+### T019 项目选择器与 Learn/Analyze 清理隔离（实现完成，待全量验证）
+
+| 文件 | 修改内容与原因 |
+| --- | --- |
+| `/Users/wecash/go/code-learning/internal/app/projectselection/selector.go`、`selector_test.go` | 为 learn/analyze 及两种 clean 统一解析绝对路径、精确项目 ID 和唯一精确名称；拒绝相对路径歧义、绝对路径回退和未登记选择器自动登记。 |
+| `/Users/wecash/go/code-learning/internal/app/learn/learning_plan.go`、`internal/app/analyze/analyze.go`、`internal/app/analyze/clean.go`、`internal/app/clean.go` | 统一 selector 注入；learn/analyze 只对有效绝对路径自动登记；clean 只接受已登记项目。 |
+| `/Users/wecash/go/code-learning/internal/adapters/sqlite/store.go`、`internal/app/ports/ports.go` | 新增 `DeleteLearningData` 事务，删除项目 topics/materials 并重置对应 default topic；保留 Project、default project 及 Analyze 数据。 |
+| `/Users/wecash/go/code-learning/internal/adapters/sqlite/analysis_clean.go`、`internal/app/analyze/clean.go`、`cmd/code-learning/commands.go` | Analyze-clean 按阶段事务删除 runs、artifacts、checkpoints、attempts 和 repair events，并报告运行快照/执行记录数量；保留 Project 和 Learn 数据。 |
+| `/Users/wecash/go/code-learning/cmd/code-learning/command.go`、`commands.go`、`cli_test.go`、`analyze_cli_test.go` | 将 `learn-clean` 设为公开入口，旧 `clean` 保留为隐藏兼容别名；帮助和清理结果说明 Project 登记保留。 |
+| `/Users/wecash/go/code-learning/internal/app/analyze/analyze_test.go`、`clean_test.go`、`internal/adapters/sqlite/analysis_clean_test.go`、`cmd/code-learning/default_project_test.go` | 覆盖 name/ID/path selector、清理事务、默认项目/主题行为，以及 Learn-clean 与 Analyze-clean 的 SQLite 数据互相保留。 |
+| `/Users/wecash/go/code-learning/Documents/SDD/specs/clean.md`、`specs/analyze-clean.md`、`specs/analyze.md`、`specs/learning-workflow.md`、`specs/system-baseline.md`、`tasks.md`、`README.md` | 同步 selector、命令兼容和两类清理的数据边界。T019 不涉及 schema 迁移。 |
+
+验证：Go 1.21 下 `go test -count=1 ./cmd/... ./internal/...`、`go vet ./cmd/... ./internal/...`、`go build ./cmd/... ./internal/...`、`gofmt -d` 和 `git diff --check` 通过。测试仅使用临时目录和临时 SQLite；未运行真实 Qwen、真实项目清理或中央数据库操作。
+
+
+### T020–T023 Learn/Analyze 校验修复与 2026-12-29 真实运行
+
+| 文件 | 修改内容与原因 |
+| --- | --- |
+| `/Users/wecash/go/code-learning/internal/adapters/learningmaterials/materials.go`、`internal/app/learn/learning_prompt.go` | 源码位置先保留项目内精确存在的文件路径；只有路径不存在时才解析行号或括号中的符号列表，避免符号说明被误当文件名，同时保留项目边界和符号链接检查。 |
+| `/Users/wecash/go/code-learning/cmd/code-learning/commands.go`、`README.md`、`Documents/SDD/specs/analyze.md`、`specs/system-baseline.md` | 从帮助和公开使用入口隐藏 `analyze-sdd`、`analyze-comment`，参数解析仍保留兼容映射。 |
+| `/Users/wecash/go/code-learning/internal/adapters/projectanalysis/comment_insert.go`、`Documents/SDD/specs/analyze-comment.md` | Go 块注释范围改由 scanner 的 COMMENT token 识别；字符串里的 `/*`、`*/` 不再误保护后续源码。Python 不使用 Go 块注释规则。 |
+| `/Users/wecash/go/code-learning/internal/adapters/qwen/agents.go` | 注释模型请求将可识别的 DNS、连接和超时错误映射为脱敏类别；不输出底层错误正文，不改变请求和写回边界。 |
+| `/Users/wecash/go/code-learning/Documents/SDD/tasks.md` | 登记 T020–T023，并记录实现与未验收状态。 |
+
+本地检查：Go 1.21 `go build ./cmd/... ./internal/...`、`gofmt -d` 和 `git diff --check` 通过。未运行测试。
+
+用户要求对 `/Users/wecash/go/discovery` 运行两阶段，实际结果如下：
+
+- `go run ./cmd/code-learning analyze /Users/wecash/go/discovery --stage sdd`：CodeGraphy 检查后，Qwen 修复动作请求因 DNS 无法解析服务主机而失败；完整 SDD 请求和目标目录同步未发生。
+- `go run ./cmd/code-learning analyze /Users/wecash/go/discovery --stage comment`：复用 10/34 个检查点后，在请求 `internal/adapters/discovery/linux/exporter_test.go` 的注释时失败，未完成阶段提交。该次错误信息被 T023 改进前的通用消息遮蔽；后续未重跑。
+
+两阶段均未通过真实端到端验收。失败运行可能留下 SQLite 执行记录或已验证检查点；没有清理这些记录。T020 的 Learn 真实运行也未验证。要继续真实验收，需先恢复千问服务域名解析，再重跑两条命令。

@@ -2,7 +2,10 @@
 package projectanalysis
 
 import (
+	"context"
 	"fmt"
+	"go/scanner"
+	"go/token"
 	"sort"
 	"strings"
 
@@ -11,7 +14,7 @@ import (
 
 // ApplySourceComments 按行号自底向上插入或替换注释块；代码、空白和末尾换行逐字保留。
 // replace 替换目标行上方紧邻的连续纯注释块，无注释块时等同 insert；命中受保护注释时拒绝。
-func (Tools) ApplySourceComments(language, source string, comments []model.AnalysisComment) (string, error) {
+func (Tools) ApplySourceComments(ctx context.Context, language, source string, comments []model.AnalysisComment) (string, error) {
 	prefix := "//"
 	if language == "Python" {
 		prefix = "#"
@@ -22,7 +25,11 @@ func (Tools) ApplySourceComments(language, source string, comments []model.Analy
 		lineCount--
 	}
 	protected := protectedCommentLines(language, lines, lineCount, prefix)
-	blocks := blockCommentRanges(lines, lineCount)
+	stringInteriorLines, err := stringLiteralInteriorLines(ctx, language, source)
+	if err != nil {
+		return "", fmt.Errorf("扫描字符串 token 范围失败: %w", err)
+	}
+	blocks := blockCommentRanges(language, source)
 	inBlock := func(index int) bool {
 		for _, block := range blocks {
 			if index >= block[0] && index <= block[1] {
@@ -59,6 +66,9 @@ func (Tools) ApplySourceComments(language, source string, comments []model.Analy
 			}
 		}
 		target := comment.Line - 1
+		if stringInteriorLines[comment.Line] {
+			return "", fmt.Errorf("注释条目 %d 目标行位于多行字符串 token 内，拒绝编辑", index+1)
+		}
 		if inBlock(target) {
 			return "", fmt.Errorf("注释条目 %d 目标行位于块注释内，拒绝编辑", index+1)
 		}
@@ -160,36 +170,30 @@ func aboveBuildConstraints(lines []string, packageLine int, prefix string) int {
 	return index
 }
 
-// blockCommentRanges 保守标记 /* */ 块注释的行范围；宁可过度保护，不可漏保护。
-func blockCommentRanges(lines []string, lineCount int) [][2]int {
+// blockCommentRanges 使用 Go scanner 的注释 token 标记真实块注释范围。
+// Python 没有 Go 式块注释；其多行字符串保护由 tokenize 结果处理。
+func blockCommentRanges(language, source string) [][2]int {
 	var blocks [][2]int
-	start := -1
-	for index := 0; index < lineCount; index++ {
-		if start >= 0 {
-			if strings.Contains(lines[index], "*/") {
-				blocks = append(blocks, [2]int{start, index})
-				start = -1
-			}
-			continue
-		}
-		scan := lines[index]
-		if commentAt := strings.Index(scan, "//"); commentAt >= 0 {
-			scan = scan[:commentAt]
-		}
-		open := strings.Index(scan, "/*")
-		if open < 0 {
-			continue
-		}
-		if strings.Contains(scan[open+2:], "*/") {
-			blocks = append(blocks, [2]int{index, index})
-			continue
-		}
-		start = index
+	if language != "Go" {
+		return blocks
 	}
-	if start >= 0 {
-		blocks = append(blocks, [2]int{start, lineCount - 1})
+	fileSet := token.NewFileSet()
+	file := fileSet.AddFile("source.go", fileSet.Base(), len(source))
+	var sourceScanner scanner.Scanner
+	sourceScanner.Init(file, []byte(source), nil, scanner.ScanComments)
+	for {
+		position, kind, literal := sourceScanner.Scan()
+		if kind == token.EOF {
+			return blocks
+		}
+		if kind != token.COMMENT || !strings.HasPrefix(literal, "/*") {
+			continue
+		}
+		startLine := file.Position(position).Line - 1
+		endPosition := position + token.Pos(len(literal)) - 1
+		endLine := file.Position(endPosition).Line - 1
+		blocks = append(blocks, [2]int{startLine, endLine})
 	}
-	return blocks
 }
 
 // cgoPreambleStart 返回 import "C" 上方前导注释块的首行，避免插入破坏前导与 import 的邻接。

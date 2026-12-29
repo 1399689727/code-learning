@@ -7,7 +7,7 @@ const TopicPlanningInstructions = `你是 Code Learning 的主题规划 agent。
 ## 规划规则
 
 - 遵循项目 AGENTS.md、README、规格、设计及适用语言标准。
-- 基于源码分析和实际源码路径清单，核对调用路径、语法、API 和项目模式。source_locations 只引用清单中的源码路径，可附符号或行号。
+- 基于源码分析和实际源码路径清单，核对调用路径、语法、API 和项目模式。source_locations 只引用清单中的源码路径；可用“路径:行号”或“路径 (符号名列表)”附加定位信息，符号名以逗号分隔。
 - 按目标项目已有主题去重。其他项目的同类主题可作为参考，在 related_topic_ids 中填写有参考价值的主题 ID。
 - skipped_learned_topic_ids 仅包含目标项目中已学会且与本次学习范围相关的主题。
 - 主题应体现真实源码中可迁移的知识。涉及 AI/LLM 时，仅登记项目实际声明或导入的包，并在 notes 中提示说明依赖性质、版本、职责、调用关系和源码位置。

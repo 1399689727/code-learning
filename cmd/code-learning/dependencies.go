@@ -108,7 +108,12 @@ func buildDependencies(logger *zap.SugaredLogger) dependencies {
 				if err != nil {
 					return analyze.Result{}, err
 				}
-				return (analyze.Service{Agent: client, Store: store, Sources: projectanalysis.Tools{}, Graph: codegraphy.Service{Runner: codegraphy.OSRunner{}, Repairer: client}, Languages: projectcontext.Service{Logger: logger}, StandardsDir: config.StandardsDir, AnnotationWorkers: 2, OnProgress: onProgress}).RunMode(ctx, projectPath, analyze.Stage(mode))
+				return (analyze.Service{Agent: client, Store: store, Sources: projectanalysis.Tools{}, Graph: codegraphy.Service{Runner: codegraphy.OSRunner{}, Repairer: client}, Paths: files, Languages: projectcontext.Service{Logger: logger}, StandardsDir: config.StandardsDir, AnnotationWorkers: 2, OnProgress: onProgress}).RunMode(ctx, projectPath, analyze.Stage(mode))
+			})
+		},
+		analyzeClean: func(ctx context.Context, projectPath, stage string) (analyze.CleanResult, error) {
+			return withSQLiteStore(databasePath, logger, "analyze_clean", nil, func(store *sqlite.Store) (analyze.CleanResult, error) {
+				return (analyze.Service{Store: store, Sources: projectanalysis.Tools{}, Paths: files}).CleanGenerated(ctx, projectPath, stage)
 			})
 		},
 	}

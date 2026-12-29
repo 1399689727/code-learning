@@ -53,7 +53,7 @@ func (Service) Validate(root string, result model.LearningResult) error {
 			}
 		}
 		for _, location := range topic.SourceLocations {
-			pathPart := strings.SplitN(location, ":", 2)[0]
+			pathPart := sourcePathPart(root, location)
 			if filepath.IsAbs(pathPart) || pathPart == "" {
 				return errors.New("主题源码位置必须是项目内相对路径")
 			}
@@ -77,6 +77,42 @@ func (Service) Validate(root string, result model.LearningResult) error {
 		}
 	}
 	return nil
+}
+
+// sourcePathPart 优先保留项目内精确存在的路径，再解析行号或尾随符号列表说明。
+// 只接受明确的注释后缀格式，避免把任意路径尾部截断后误判为有效引用。
+func sourcePathPart(root, location string) string {
+	path := strings.TrimSpace(location)
+	if path != "" && !filepath.IsAbs(path) {
+		clean := filepath.Clean(filepath.Join(root, path))
+		relative, err := filepath.Rel(root, clean)
+		insideProject := err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+		if insideProject {
+			if _, err := os.Lstat(clean); err == nil || !errors.Is(err, os.ErrNotExist) {
+				return path
+			}
+		}
+	}
+	if start := strings.LastIndex(path, " ("); start > 0 && strings.HasSuffix(path, ")") {
+		symbols := strings.TrimSpace(path[start+2 : len(path)-1])
+		if isSymbolListAnnotation(symbols) {
+			path = strings.TrimSpace(path[:start])
+		}
+	}
+	return strings.TrimSpace(strings.SplitN(path, ":", 2)[0])
+}
+
+// isSymbolListAnnotation 识别 ` (Symbol, Method)` 格式，拒绝空项和路径分隔符。
+func isSymbolListAnnotation(value string) bool {
+	if value == "" || strings.ContainsAny(value, "/\\\r\n") {
+		return false
+	}
+	for _, symbol := range strings.Split(value, ",") {
+		if strings.TrimSpace(symbol) == "" {
+			return false
+		}
+	}
+	return true
 }
 
 // Write 将模型生成的文件逐个新建在项目的 code-learning 目录里。

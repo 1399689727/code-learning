@@ -66,6 +66,47 @@ func TestResolveBareIDBeforeExactName(t *testing.T) {
 	}
 }
 
+func TestFindRegisteredUsesIDBeforeName(t *testing.T) {
+	projects := []model.Project{
+		{ID: "shared", Name: "id-target"},
+		{ID: "P002", Name: "shared"},
+	}
+	project, err := FindRegistered("shared", projects)
+	if err != nil {
+		t.Fatalf("FindRegistered() error = %v", err)
+	}
+	if project.ID != "shared" {
+		t.Fatalf("FindRegistered() chose project %q, want ID match", project.ID)
+	}
+}
+
+func TestFindRegisteredResolvesUniqueExactName(t *testing.T) {
+	want := model.Project{ID: "P001", Name: "sample"}
+	project, err := FindRegistered(want.Name, []model.Project{want})
+	if err != nil {
+		t.Fatalf("FindRegistered() error = %v", err)
+	}
+	if project.ID != want.ID {
+		t.Fatalf("FindRegistered() project = %+v, want %+v", project, want)
+	}
+}
+
+func TestFindRegisteredRequiresUniqueExactName(t *testing.T) {
+	projects := []model.Project{
+		{ID: "P001", Name: "shared"},
+		{ID: "P002", Name: "shared"},
+	}
+	if _, err := FindRegistered("shared", projects); err == nil || !strings.Contains(err.Error(), "多个登记项目") {
+		t.Fatalf("FindRegistered() error = %v, want ambiguous-name error", err)
+	}
+}
+
+func TestFindRegisteredRejectsUnknownProject(t *testing.T) {
+	if _, err := FindRegistered("missing", nil); err == nil || !strings.Contains(err.Error(), "未找到已登记项目") {
+		t.Fatalf("FindRegistered() error = %v, want unknown-project error", err)
+	}
+}
+
 func TestResolveUniqueNameAndAmbiguousName(t *testing.T) {
 	root := t.TempDir()
 	project := model.Project{ID: "P001", Name: "sample", Path: root}

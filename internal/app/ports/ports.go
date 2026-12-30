@@ -116,14 +116,6 @@ type TopicCatalog interface {
 	List(learned bool) ([]model.Topic, error)
 }
 
-// ProjectPathResolver 解析用户提供的项目路径。
-type ProjectPathResolver interface {
-	// EvalSymlinks 解析路径中的符号链接。
-	EvalSymlinks(path string) (string, error)
-	// Stat 读取项目路径信息并跟随符号链接。
-	Stat(path string) (os.FileInfo, error)
-}
-
 // ProjectLanguageDetector 从项目资料识别其主要语言。
 type ProjectLanguageDetector interface {
 	// Detect 根据项目文件识别主要语言。

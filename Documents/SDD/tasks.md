@@ -16,3 +16,10 @@
 | 任务 | 范围 | 验收条件 | 状态 |
 | --- | --- | --- | --- |
 | T024 SQLite adapter 精简与职责拆分 | 按连接/schema、主题、项目、默认设置、材料快照拆分文件；移除未使用辅助函数、转发包装和旧 schema 自动升级（主题外键列、Analyze `process_id`/`stage`、CLI 默认主题列）。保留当前 schema 建表和索引，不搬运数据库文件或行数据。 | 当前仓库数据库只读检查确认使用当前列结构；新库可创建当前 schema；既有 Store API、当前 schema 下 SQL 和事务行为不变；旧 schema 不再自动升级；`go test ./internal/adapters/sqlite`、`go build ./cmd/... ./internal/...`、gofmt、diff 检查通过；真实数据库不被测试打开或改写。CLI 包测试因任务开始前已有的 `topicsDir`、`guidePath` 未定义而无法编译，属任务范围外，不据此判定 SQLite 重构失败。 | 实现完成，SQLite 复核通过，待项目负责人验收。 |
+
+## internal/app
+
+| 任务 | 范围 | 验收条件 | 状态 |
+| --- | --- | --- | --- |
+| T025 应用层职责整理 | 纯重构 Analyze 的阶段文件和测试文件；显式传递阶段，合并重复的项目路径接口，删除重复注释。Learn、Analyze、clean、fix 的用户行为、数据和错误边界保持不变。实施步骤见[计划](../../docs/superpowers/plans/2026-12-30-internal-app-refactor.md)。 | 现有 Analyze、Learn、clean、fix 测试通过；新文件边界按 SDD 项目结构文档更新；无 SQLite schema、命令输出或运行行为变化；Go 1.21 `go test ./internal/app/...`、`go vet ./internal/app/...`、`gofmt` 和 `git diff --check` 通过。 | 实现完成，单任务检查通过，待总体验收。 |
+| T026 guide 项目选择遵循 ID 优先 | `guide` 按公共项目选择规则解析裸参数：精确 ID 优先，其次唯一精确名称；名称歧义报错。只读 SQLite，不引入项目文件读取。 | 新增项目 ID 与另一项目名称相同的回归用例，确认选择 ID 对应项目；唯一项目名可用，重名报歧义；`projectselection.Resolve` 与 `guide` 共用同一裸值匹配逻辑；更新 `detail.md`。Go 1.21 `go test ./internal/app/...`、`go vet ./internal/app/...`、`gofmt` 和 `git diff --check` 通过。 | 实现完成，回归测试和应用层检查通过，待总体验收。 |

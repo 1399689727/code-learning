@@ -27,9 +27,8 @@ type CodeRepairer struct {
 	Model   CodeFixer
 }
 
-// Repair 编译输入示例，并在存在源码错误时一次性请求模型修复整批失败文件。
-// 返回值只包含发生修复的原路径及新正文；任何失败都不会修改调用方的文件或快照。
-// 逐个编译输入文件，将失败项及诊断一次性交给模型。核对返回路径并复编译，全部通过才返回正文供调用方保存。
+// Repair 编译输入示例，并将失败项一次性交给模型修复。
+// 只返回原路径且通过复检的正文；失败时不修改调用方文件或快照。
 func (r CodeRepairer) Repair(ctx context.Context, root string, topics []model.CodeRepairTopic) (map[string]string, error) {
 	if r.Checker == nil {
 		return nil, errors.New("未配置 Go 示例编译能力")

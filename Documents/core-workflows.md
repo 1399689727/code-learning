@@ -198,7 +198,7 @@ analyze-clean --stage all 后：Documents/SDD/ 改名为备份；hash 匹配的�
 | Learn | `internal/app/learn/learn.go`、`learning_graph.go`、`learning_material.go`、`learning_persist.go` |
 | Learn-clean | `internal/app/clean.go`、`internal/adapters/sqlite/clean_factory.go` |
 | Analyze 与 Analyze-clean | `internal/app/analyze/analyze.go`、`clean.go`、`correction.go`、`references.go` |
-| Qwen 调用 | `internal/adapters/qwen/agents.go`、`analyze.go` |
+| Qwen 调用 | Learn：`internal/adapters/qwen/learning_agents.go`、`learning_fix.go`；Analyze：`analyze.go`、`annotation_correction.go`；共享请求边界：`request.go` |
 | CodeGraphy 与源码处理 | `internal/adapters/codegraphy/codegraphy.go`、`internal/adapters/projectanalysis/` |
 | Analyze 持久化 | `internal/adapters/sqlite/analysis.go`、`analysis_checkpoints.go`、`analysis_clean.go` |
 

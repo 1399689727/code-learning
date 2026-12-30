@@ -57,7 +57,21 @@ func Resolve(selector string, projects []model.Project, paths Paths) (Selection,
 	if selector == "." || selector == ".." || strings.ContainsAny(selector, `/\`) {
 		return Selection{}, fmt.Errorf("不接受相对路径 %q；请提供绝对路径、已登记项目名或项目 ID", selector)
 	}
+	project, err := FindRegistered(selector, projects)
+	if err != nil {
+		return Selection{}, err
+	}
+	return resolveRegistered(project, paths)
+}
 
+// FindRegistered 按精确 ID、唯一精确名称顺序查找已登记项目，不检查项目目录。
+func FindRegistered(selector string, projects []model.Project) (model.Project, error) {
+	if strings.TrimSpace(selector) == "" {
+		return model.Project{}, errors.New("项目选择不能为空")
+	}
+	if filepath.IsAbs(selector) || selector == "." || selector == ".." || strings.ContainsAny(selector, `/\`) {
+		return model.Project{}, fmt.Errorf("不接受路径型项目选择器 %q；请提供已登记项目名或项目 ID", selector)
+	}
 	var byID []model.Project
 	for _, project := range projects {
 		if project.ID == selector {
@@ -65,10 +79,10 @@ func Resolve(selector string, projects []model.Project, paths Paths) (Selection,
 		}
 	}
 	if len(byID) > 1 {
-		return Selection{}, fmt.Errorf("项目 ID %q 对应多条登记记录", selector)
+		return model.Project{}, fmt.Errorf("项目 ID %q 对应多条登记记录", selector)
 	}
 	if len(byID) == 1 {
-		return resolveRegistered(byID[0], paths)
+		return byID[0], nil
 	}
 
 	var byName []model.Project
@@ -78,12 +92,12 @@ func Resolve(selector string, projects []model.Project, paths Paths) (Selection,
 		}
 	}
 	if len(byName) == 0 {
-		return Selection{}, fmt.Errorf("未找到已登记项目 %q；项目名和 ID 不会自动登记", selector)
+		return model.Project{}, fmt.Errorf("未找到已登记项目 %q；项目名和 ID 不会自动登记", selector)
 	}
 	if len(byName) > 1 {
-		return Selection{}, fmt.Errorf("项目名 %q 对应多个登记项目，请使用 projects 输出中的项目 ID", selector)
+		return model.Project{}, fmt.Errorf("项目名 %q 对应多个登记项目，请使用 projects 输出中的项目 ID", selector)
 	}
-	return resolveRegistered(byName[0], paths)
+	return byName[0], nil
 }
 
 // resolveRegistered 验证所选登记项目仍指向可读取目录。

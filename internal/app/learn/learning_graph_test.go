@@ -11,6 +11,7 @@ import (
 
 	"code-learning/internal/adapters/projectcontext"
 	"code-learning/internal/app/ports"
+	"code-learning/internal/app/projectselection"
 	"code-learning/internal/model"
 )
 
@@ -39,7 +40,7 @@ func (graphCatalogStub) List(bool) ([]model.Topic, error) { return nil, nil }
 // ListAllByProject 返回空集合供项目指南拼装使用。
 func (graphCatalogStub) ListAllByProject(string) ([]model.Topic, error) { return nil, nil }
 
-type graphPathStub struct{ ports.ProjectPathResolver }
+type graphPathStub struct{ projectselection.Paths }
 
 // EvalSymlinks 在测试中保留传入的项目路径。
 func (graphPathStub) EvalSymlinks(path string) (string, error) { return path, nil }

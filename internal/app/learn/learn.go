@@ -7,6 +7,7 @@ import (
 
 	"code-learning/internal/app/coderepair"
 	"code-learning/internal/app/ports"
+	"code-learning/internal/app/projectselection"
 	"code-learning/internal/model"
 )
 
@@ -16,7 +17,7 @@ type Learner struct {
 	Logger               *zap.SugaredLogger             // 命令入口注入的结构化日志器；nil 时不产生日志。
 	Catalog              ports.LearningCatalog          // 查询/登记项目和主题；新项目登记可能先于上下文或模型阶段失败。
 	MaterialSnapshots    ports.MaterialSnapshotReader   // 读取跨项目主题已保存的指南和示例正文。
-	Paths                ports.ProjectPathResolver      // 解析用户路径和已登记路径中的符号链接。
+	Paths                projectselection.Paths         // 解析用户路径和已登记路径中的符号链接。
 	Languages            ports.ProjectLanguageDetector  // 仅为尚未登记的项目识别受支持语言。
 	Contexts             ports.LearningContextCollector // 收集有大小预算的项目资料、源码线索和主题记录。
 	Planner              ports.LearningTopicPlanner     // 规划尚未登记主题的结构化 agent。

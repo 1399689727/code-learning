@@ -10,6 +10,7 @@ import (
 	"go.uber.org/zap"
 
 	"code-learning/internal/app/ports"
+	"code-learning/internal/app/projectselection"
 	"code-learning/internal/model"
 )
 
@@ -35,7 +36,7 @@ type MaterialReader struct {
 	Logger    *zap.SugaredLogger           // 命令入口注入的结构化日志器；nil 时不产生日志。
 }
 
-// LoadProjectGuide 按项目名称或 ID 从 SQLite 主题记录和指南快照拼装项目介绍。
+// LoadProjectGuide 按项目名称或 ID 从 SQLite 主题记录和指南快照拼装项目介绍正文。
 // 先按项目名称或 ID 找到项目，再查询全部主题，交给 ComposeProjectGuide 拼装正文。
 func (reader MaterialReader) LoadProjectGuide(projectRef string) (materials []LearningMaterial, returnErr error) {
 	started := BeginDebugOperation(reader.Logger, "project.guide.load")
@@ -55,17 +56,9 @@ func (reader MaterialReader) LoadProjectGuide(projectRef string) (materials []Le
 		return nil, err
 	}
 	FinishDebugOperation(reader.Logger, "project.guide.lookup", lookupStarted, nil, "project_count", len(projects))
-	var selected *model.Project
-	for index := range projects {
-		if projects[index].ID == projectRef || projects[index].Name == projectRef {
-			if selected != nil {
-				return nil, fmt.Errorf("项目名称或 ID %q 匹配多个登记项目", projectRef)
-			}
-			selected = &projects[index]
-		}
-	}
-	if selected == nil {
-		return nil, fmt.Errorf("未找到项目 %s", projectRef)
+	selected, err := projectselection.FindRegistered(projectRef, projects)
+	if err != nil {
+		return nil, err
 	}
 	topicStarted := BeginDebugOperation(reader.Logger, "project.guide.topics")
 	topics, err := reader.Topics.ListAllByProject(selected.Name)
@@ -75,7 +68,7 @@ func (reader MaterialReader) LoadProjectGuide(projectRef string) (materials []Le
 	}
 	FinishDebugOperation(reader.Logger, "project.guide.topics", topicStarted, nil, "topic_count", len(topics))
 	composeStarted := BeginDebugOperation(reader.Logger, "project.guide.compose")
-	content, err := ComposeProjectGuide(*selected, topics, reader.Snapshots)
+	content, err := ComposeProjectGuide(selected, topics, reader.Snapshots)
 	FinishDebugOperation(reader.Logger, "project.guide.compose", composeStarted, err, "topic_count", len(topics))
 	if err != nil {
 		return nil, err

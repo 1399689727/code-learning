@@ -29,8 +29,17 @@
 | --- | --- |
 | clean.go | 核对项目，隔离学习目录并删除登记，失败时处理恢复或报告残留。 |
 | material_reader.go | 从 SQLite 读取主题材料快照，按主题或项目返回正文。 |
-| project_guide.go | 使用项目、主题和指南快照拼装 Markdown，供 guide 展示及 learn 保存。 |
+| project_guide.go | 使用项目、主题和指南快照拼装 Markdown，供 learn 保存项目指南。 |
 | logging.go | 记录阶段开始、结束、耗时和错误类型。 |
+
+## 项目选择包 `internal/app/projectselection`
+
+包统一解析项目绝对路径、登记 ID 和登记名称，并校验登记路径。
+
+| 文件 | 用途与结果去向 |
+| --- | --- |
+| selector.go | 按绝对路径、精确 ID、唯一精确名称顺序解析项目。 |
+| selector_test.go | 验证 ID 优先、名称歧义、相对路径拒绝和失效登记路径。 |
 
 ## 项目分析包 `internal/app/analyze`
 
@@ -38,9 +47,15 @@
 
 | 文件 | 用途与结果去向 |
 | --- | --- |
-| analyze.go | 校验项目和源码引用，加载标准，单次完整源码请求生成 SDD、有限并发注释并保存阶段检查点；完整快照提交后备份旧 SDD 并重建新目录。 |
-| correction.go | 统一纠正循环：请求预算、失败候选内存反馈、注释列表组装、checkpoint 和快照提交前源码 hash 核验。 |
-| analyze_test.go | 验证成功写入、幂等复用、源码变化重生成、语言识别、旧 SDD 目录备份和纠正预算边界。 |
+| analyze.go | 校验项目和源码，装配 Analyze 阶段并按 SDD、comment 顺序调用阶段实现。 |
+| sdd.go | 生成并校验完整项目 SDD，复用检查点，保存 SQLite 快照后同步目录。 |
+| comment.go | 并发生成源码注释，复用逐文件检查点，验证源码后保存快照并安全写回。 |
+| correction.go | 请求注释纠正、组装并校验候选；保存快照前核验输入源码 hash。 |
+| references.go | 校验 SDD 文档的源码引用，并在引用无效时收集证据、请求一次纠正和复验。 |
+| clean.go | 按阶段清理 SDD 快照或恢复源码 before 内容，保护用户修改的文件。 |
+| analyze_test.go | 保存 Analyze 测试替身、共享 fixture 和入口/组合场景测试。 |
+| analyze_sdd_test.go | 验证 SDD 生成、源码依据校验、上下文限制和目录备份。 |
+| analyze_comment_test.go | 验证注释纠正、请求预算、失败边界、超时、并发行为和检查点恢复。 |
 | comment_stability_test.go | 验证大文件注释列表组装、截断预算、混合错误共用预算和注释期间源码并发修改拒绝。 |
 
 ## 学习包 `internal/app/learn`
@@ -118,10 +133,11 @@
 | --- | --- |
 | config.go | 读取并校验本地配置，选择模型和密钥；comment 阶段独立温度和显式输出上限默认值。 |
 | client.go | 创建客户端并发送模型请求，关闭 SDK 隐式重试。 |
-| agents.go | 定义规划和生成请求的 JSON Schema，解析工具调用结果；按请求 profile 设置温度和输出上限。 |
+| learning_agents.go | 定义学习规划和材料生成请求的 JSON Schema，解析工具调用结果。 |
 | analyze.go | 定义 Analyze 的 SDD 路径、源码引用及注释列表结构化请求契约；comment 请求携带行号源码、低随机度和显式输出上限。 |
-| annotation_correction.go | 在 HTTP 边界计量纠正请求字节预算，超限时用可无损重建差异，失败候选仅留内存。 |
-| fix.go | 汇总编译诊断与源码，请求模型修复示例。 |
+| request.go | 发送共享模型请求，校验工具调用和响应，并处理超时与截断错误。 |
+| annotation_correction.go | 在 HTTP 边界计量 Analyze 注释纠正请求字节预算，超限时用可无损重建差异，失败候选仅留内存。 |
+| learning_fix.go | 汇总编译诊断与源码，请求模型修复学习示例。 |
 | client_test.go | 验证配置、客户端请求行为、comment 参数 profile 和截断安全诊断。 |
 | annotation_correction_test.go | 验证纠正字节预算、无损差异重建、响应隔离、无隐式重试和配置默认值/边界。 |
 

@@ -104,5 +104,5 @@ Learn 由 Go 工作流控制数据读取和副作用；模型只返回结构化�
 - 工作流和有类型状态：`internal/app/learn/learning_graph.go`。
 - 应用依赖与入口：`internal/app/learn/learn.go`、`cmd/code-learning/dependencies.go`。
 - 上下文与预算：`internal/adapters/projectcontext/context.go`。
-- 规划和材料生成的结构化 Qwen agent：`internal/adapters/qwen/agents.go`；按需修复请求：`internal/adapters/qwen/fix.go`。
+- 规划和材料生成的结构化 Qwen agent：`internal/adapters/qwen/learning_agents.go`；按需修复请求：`internal/adapters/qwen/learning_fix.go`。
 - 引用校验与文件写入：`internal/adapters/learningmaterials/materials.go`。

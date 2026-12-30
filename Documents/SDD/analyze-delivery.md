@@ -119,7 +119,7 @@
 | 文件 | 修改内容与原因 |
 | --- | --- |
 | `/Users/wecash/go/code-learning/internal/app/ports/ports.go` | 增加不含凭据或请求正文的 `ModelRequestTimeoutError`，携带 operation 名和配置超时秒数，供 adapter 与应用层识别。 |
-| `/Users/wecash/go/code-learning/internal/adapters/qwen/agents.go` | 只把 HTTP client 内部超时、且父 context 尚有效的调用映射为具名 timeout；父 context cancel/deadline 原样保留，其他请求错误继续返回脱敏错误。 |
+| `/Users/wecash/go/code-learning/internal/adapters/qwen/request.go` | 只把 HTTP client 内部超时、且父 context 尚有效的调用映射为具名 timeout；父 context cancel/deadline 原样保留，其他请求错误继续返回脱敏错误。 |
 | `/Users/wecash/go/code-learning/internal/adapters/qwen/client_test.go` | 用 fake HTTP transport 覆盖 HTTP client timeout、父 context cancel/deadline 与普通传输错误的区分，并检查 timeout 信息不含 API key。 |
 | `/Users/wecash/go/code-learning/internal/app/analyze/analyze.go` | 对具名 HTTP timeout 同一文件重试一次；父 context 结束时不重试。与既有 Go token mismatch 单次纠正逻辑共存，其他错误不重试。 |
 | `/Users/wecash/go/code-learning/internal/app/analyze/analyze_test.go` | 覆盖 timeout 后成功、连续 timeout 的错误信息及无 snapshot/checkpoint/source write、父取消不重试和非 timeout 错误不重试。 |
@@ -133,7 +133,7 @@
 | --- | --- |
 | `/Users/wecash/go/code-learning/internal/model/analysis.go` | 增加 AST 注释锚点、逐锚点决策和 source-hash-bound patch 数据类型。 |
 | `/Users/wecash/go/code-learning/internal/app/ports/ports.go` | 增加安全的模型输出截断错误，仅报告 finish reason、输入/输出字节数和行数。 |
-| `/Users/wecash/go/code-learning/internal/adapters/qwen/agents.go` | 检查 completion `finish_reason`；遇到 `length` 返回不含请求/响应正文的具名截断错误。 |
+| `/Users/wecash/go/code-learning/internal/adapters/qwen/request.go` | 检查 completion `finish_reason`；遇到 `length` 返回不含请求/响应正文的具名截断错误。 |
 | `/Users/wecash/go/code-learning/internal/adapters/qwen/analyze.go` | 增加结构化大 Go 文件 patch 请求，限定 patch 字段、锚点决策、操作和注释内容。 |
 | `/Users/wecash/go/code-learning/internal/adapters/projectanalysis/go_comment_patch.go` | 基于 Go AST 构建声明、方法、字段、控制流和副作用锚点；保护编译/cgo 指令与许可证头；校验 hash、锚点覆盖、决策和 comment-only 内容后应用注释；行内锚点的注释放到对应 AST 节点前，避免同一行多个锚点冲突。 |
 | `/Users/wecash/go/code-learning/internal/adapters/projectanalysis/source.go` | 增加原子写入前与 rename 前两次磁盘 hash 检查，拒绝覆盖并发变化的源码。 |
@@ -169,7 +169,7 @@
 | --- | --- |
 | `/Users/wecash/go/code-learning/internal/adapters/qwen/config.go` | 新增 `analysis_temperature`（默认 0，[0,2)）和 `analysis_max_output_tokens`（默认 65536，正整数）及校验。 |
 | `/Users/wecash/go/code-learning/internal/adapters/qwen/client.go` | `annotationDefaults` 补充输出上限默认值。 |
-| `/Users/wecash/go/code-learning/internal/adapters/qwen/agents.go` | `requestOptions`/`callFunctionWithOptions` 支持按请求设置温度和显式 max_tokens；其他 agent 保持全局温度。 |
+| `/Users/wecash/go/code-learning/internal/adapters/qwen/request.go` | `requestOptions`/`callFunctionWithOptions` 支持按请求设置温度和显式 max_tokens；其他 agent 保持全局温度。 |
 | `/Users/wecash/go/code-learning/internal/adapters/qwen/analyze.go` | comment 请求使用低随机度、显式输出上限和逐字保留强化约束（字符串字面量/SQL 原始字符串/docstring 逐字节保留、末尾换行一致）；移除 `AnnotateAnalysisPatch` 和旧分批 findings 响应。 |
 | `/Users/wecash/go/code-learning/internal/app/analyze/correction.go` | 移除 patch 路由和包装入口；新增 `restoreTrailingNewlines` 在校验前恢复原文末尾换行序列（单一通用边界规则）。 |
 | `/Users/wecash/go/code-learning/internal/app/analyze/analyze.go` | 移除 `GoCommentPatchAgent`、SourceTools 锚点方法、64 KiB 阈值和旧分批死代码 `mergeDocuments`/`sourceBatches`。 |
@@ -303,7 +303,7 @@ orchestrator 完整 `analyze-comment`：attempt 27 于 11:22→11:31（约 9 分
 | `/Users/wecash/go/code-learning/internal/adapters/learningmaterials/materials.go`、`internal/app/learn/learning_prompt.go` | 源码位置先保留项目内精确存在的文件路径；只有路径不存在时才解析行号或括号中的符号列表，避免符号说明被误当文件名，同时保留项目边界和符号链接检查。 |
 | `/Users/wecash/go/code-learning/cmd/code-learning/commands.go`、`README.md`、`Documents/SDD/specs/analyze.md`、`specs/system-baseline.md` | 从帮助和公开使用入口隐藏 `analyze-sdd`、`analyze-comment`，参数解析仍保留兼容映射。 |
 | `/Users/wecash/go/code-learning/internal/adapters/projectanalysis/comment_insert.go`、`Documents/SDD/specs/analyze-comment.md` | Go 块注释范围改由 scanner 的 COMMENT token 识别；字符串里的 `/*`、`*/` 不再误保护后续源码。Python 不使用 Go 块注释规则。 |
-| `/Users/wecash/go/code-learning/internal/adapters/qwen/agents.go` | 注释模型请求将可识别的 DNS、连接和超时错误映射为脱敏类别；不输出底层错误正文，不改变请求和写回边界。 |
+| `/Users/wecash/go/code-learning/internal/adapters/qwen/annotation_correction.go` | 注释模型请求将可识别的 DNS、连接和超时错误映射为脱敏类别；不输出底层错误正文，不改变请求和写回边界。 |
 | `/Users/wecash/go/code-learning/Documents/SDD/tasks.md` | 登记 T020–T023，并记录实现与未验收状态。 |
 
 本地检查：Go 1.21 `go build ./cmd/... ./internal/...`、`gofmt -d` 和 `git diff --check` 通过。未运行测试。

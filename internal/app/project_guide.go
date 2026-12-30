@@ -1,4 +1,4 @@
-// 文件功能：根据项目、主题和指南快照拼装 Markdown 项目指南，供 guide 展示和 learn 保存。
+// 文件功能：根据项目、主题和指南快照拼装 Markdown 项目指南，供 learn 保存。
 package app
 
 import (
@@ -13,7 +13,6 @@ import (
 // 先生成主题索引，再按主题 ID 读取指南正文。guide 命令展示返回的 Markdown，
 // learn 使用同一结果刷新项目副本。快照查询失败时返回错误，不返回不完整正文。
 // 无主题时输出空主题提示；单条主题缺少快照时保留主题元数据并明确标记缺失。
-// 先写项目和主题索引，再逐主题读取指南快照。缺少快照时在正文中标明，查询失败时返回错误。
 func ComposeProjectGuide(project model.Project, topics []model.Topic, snapshots ports.MaterialSnapshotReader) (string, error) {
 	var guide strings.Builder
 	fmt.Fprintf(&guide, "# %s 项目学习指南\n\n", project.Name)

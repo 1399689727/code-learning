@@ -29,7 +29,7 @@
 | --- | --- |
 | clean.go | 核对项目，隔离学习目录并删除登记，失败时处理恢复或报告残留。 |
 | material_reader.go | 从 SQLite 读取主题材料快照，按主题或项目返回正文。 |
-| project_guide.go | 使用项目、主题和指南快照拼装 Markdown，供 guide 展示及 learn 保存。 |
+| project_guide.go | 使用项目、主题和指南快照拼装 Markdown，供 learn 保存项目指南。 |
 | logging.go | 记录阶段开始、结束、耗时和错误类型。 |
 
 ## 项目选择包 `internal/app/projectselection`
@@ -54,8 +54,8 @@
 | references.go | 校验 SDD 文档的源码引用，并在引用无效时收集证据、请求一次纠正和复验。 |
 | clean.go | 按阶段清理 SDD 快照或恢复源码 before 内容，保护用户修改的文件。 |
 | analyze_test.go | 保存 Analyze 测试替身、共享 fixture 和入口/组合场景测试。 |
-| analyze_sdd_test.go | 验证 SDD 生成、源码依据校验、上下文限制、目录备份和检查点恢复。 |
-| analyze_comment_test.go | 验证注释纠正、请求预算、失败边界、超时和并发行为。 |
+| analyze_sdd_test.go | 验证 SDD 生成、源码依据校验、上下文限制和目录备份。 |
+| analyze_comment_test.go | 验证注释纠正、请求预算、失败边界、超时、并发行为和检查点恢复。 |
 | comment_stability_test.go | 验证大文件注释列表组装、截断预算、混合错误共用预算和注释期间源码并发修改拒绝。 |
 
 ## 学习包 `internal/app/learn`

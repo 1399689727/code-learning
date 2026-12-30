@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Reduce application-layer duplication and make Analyze stages easier to navigate while making `guide` follow the established ID-first project selector rule.
+**Goal:** Reduce application-layer duplication and make Analyze stages easier to navigate while making project-guide lookup follow the established ID-first project selector rule.
 
-**Architecture:** T025 is a behavior-preserving file and interface cleanup within existing packages. T026 extracts bare registered-project matching into `projectselection` and reuses it from `MaterialReader`; `guide` remains database-backed and does not validate or read project files.
+**Architecture:** T025 is a behavior-preserving file and interface cleanup within existing packages. T026 extracts bare registered-project matching into `projectselection` and reuses it from `MaterialReader`; project-guide lookup remains database-backed and does not validate or read project files. The current CLI does not register a separate `guide` command.
 
 **Tech Stack:** Go 1.21, standard library, existing application packages and tests.
 
@@ -20,17 +20,17 @@
 
 - Keep compatibility at Go 1.21, as declared in `go.mod`.
 - Do not change Learn, Analyze, clean, or fix user-visible behavior in T025.
-- `guide` reads SQLite snapshots only; it must not read target-project files.
+- `MaterialReader.LoadProjectGuide` reads SQLite snapshots only; it must not read target-project files.
 - For bare project selectors, exact ID takes precedence over exact project name; duplicate exact names are ambiguous.
 - Do not alter SQLite schema or data.
 
 ## Review Focus
 
-- Analyze full, SDD-only, and comment-only modes retain their stage names in attempt records; cover with existing stage tests.
+- Analyze full, SDD-only, and comment-only modes retain their stage names in attempt records; cover explicitly with a mode-to-attempt regression test.
 - Comment retries, cancellation, concurrency, checkpoints, and source hash checks retain their behavior; run existing Analyze tests after moving code.
-- A project ID that equals another project's name resolves to the ID match in `guide`; add a regression test before changing selection code.
+- A project ID that equals another project's name resolves to the ID match in project-guide lookup; add a regression test before changing selection code.
 - Duplicate project names remain ambiguous; cover the shared selector helper.
-- `guide` continues to work from SQLite snapshots without a target-project directory; cover with an in-memory reader stub.
+- `MaterialReader.LoadProjectGuide` uses SQLite snapshots without a target-project directory; cover with an in-memory reader stub.
 
 ---
 
@@ -79,9 +79,15 @@
 - Keep `Resolve` responsible for absolute-path validation and registered-path validation; reuse `FindRegistered` only for bare selectors.
 - `MaterialReader.LoadProjectGuide` uses `FindRegistered` and continues to compose content from SQLite records and snapshots.
 
-- [x] Update `detail.md` to state that `guide` resolves exact ID first, then unique exact name, with duplicate names rejected.
+- [x] Update `detail.md` to state that application project-guide lookup resolves exact ID first, then unique exact name, with duplicate names rejected; clarify that the current CLI has no separate `guide` command.
 - [x] Add a failing `MaterialReader.LoadProjectGuide` test where one project's ID equals another project's name; expect the ID-matched project and its topics.
 - [x] Add or extend selector tests for exact ID precedence, unique names, duplicate names, and unknown selectors through `FindRegistered`.
 - [x] Run the focused new tests and confirm the ID/name collision test fails against the current implementation.
 - [x] Implement `FindRegistered` and reuse it from `Resolve` and `MaterialReader.LoadProjectGuide` without adding filesystem access to `guide`.
 - [x] Run `gofmt`, `go test ./internal/app/...`, `go vet ./internal/app/...`, and `git diff --check`.
+
+### Review follow-up
+
+- [x] Correct the project-guide documentation and task wording so they describe the existing application API rather than an unregistered CLI command.
+- [x] Add explicit assertions for the `full → codegraphy/sdd/comment`, `sdd → codegraphy/sdd`, and `comment → comment` attempt combinations.
+- [x] Correct the Analyze artifact helper comment and the project-layout test-file mapping found during final review.

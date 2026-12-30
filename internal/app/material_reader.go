@@ -36,7 +36,7 @@ type MaterialReader struct {
 	Logger    *zap.SugaredLogger           // 命令入口注入的结构化日志器；nil 时不产生日志。
 }
 
-// LoadProjectGuide 按项目名称或 ID 从 SQLite 主题记录和指南快照拼装项目介绍。
+// LoadProjectGuide 按项目名称或 ID 从 SQLite 主题记录和指南快照拼装项目介绍正文。
 // 先按项目名称或 ID 找到项目，再查询全部主题，交给 ComposeProjectGuide 拼装正文。
 func (reader MaterialReader) LoadProjectGuide(projectRef string) (materials []LearningMaterial, returnErr error) {
 	started := BeginDebugOperation(reader.Logger, "project.guide.load")

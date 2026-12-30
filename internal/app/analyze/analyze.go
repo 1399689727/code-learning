@@ -285,7 +285,7 @@ func (service Service) withAttempt(id int64) Service {
 	return service
 }
 
-// annotateSources 并发生成源码注释，先校验并复用检查点，成功结果逐项持久化。
+// artifact 记录 Analyze 文件快照的输入、前后正文及其 hash。
 func artifact(path, kind, inputHash, before, after string, hash func(string) string) model.AnalysisArtifact {
 	return model.AnalysisArtifact{Path: path, Kind: kind, InputHash: inputHash, Before: before, After: after, BeforeHash: hash(before), AfterHash: hash(after)}
 }

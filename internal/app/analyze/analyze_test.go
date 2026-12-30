@@ -139,6 +139,7 @@ type testStore struct {
 	runs         map[string]model.AnalysisRun
 	checkpoints  map[string]model.AnalysisCheckpoint
 	repairEvents []model.AnalysisRepairEvent
+	attempts     []model.AnalysisAttempt
 }
 
 func (s *testStore) Projects() ([]model.Project, error) {
@@ -184,6 +185,9 @@ func (s *testStore) LatestAnalysis(_ string, stage string) (model.AnalysisRun, b
 }
 
 func (s *testStore) StartAnalysisAttempt(_ string, attempt model.AnalysisAttempt) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.attempts = append(s.attempts, attempt)
 	return 11, nil
 }
 
@@ -376,6 +380,40 @@ func TestRunModeDoesNotAutoRegisterUnknownProjectName(t *testing.T) {
 	}
 	if store.project.Name != "" {
 		t.Fatalf("unknown name was auto-registered: %+v", store.project)
+	}
+}
+
+func TestRunModeRecordsExpectedAttempts(t *testing.T) {
+	tests := []struct {
+		name      string
+		mode      Stage
+		stages    []string
+		withGraph bool
+	}{
+		{name: "full", mode: StageFull, stages: []string{"codegraphy", "sdd", "comment"}, withGraph: true},
+		{name: "sdd", mode: StageSDD, stages: []string{"codegraphy", "sdd"}, withGraph: true},
+		{name: "comment", mode: StageComment, stages: []string{"comment"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root, standards := createGoFixture(t, map[string]string{"main.go": "package sample\nfunc Value() {}\n"})
+			store := &testStore{}
+			service := Service{Agent: &testAgent{}, Store: store, Sources: projectanalysis.Tools{}, Languages: projectcontext.Service{}, StandardsDir: standards}
+			if test.withGraph {
+				service.Graph = testGraph{}
+			}
+			if _, err := service.RunMode(context.Background(), root, test.mode); err != nil {
+				t.Fatalf("RunMode(%q) error = %v", test.mode, err)
+			}
+			if len(store.attempts) != len(test.stages) {
+				t.Fatalf("attempt count = %d, want %d: %+v", len(store.attempts), len(test.stages), store.attempts)
+			}
+			for i, attempt := range store.attempts {
+				if attempt.Mode != string(test.mode) || attempt.Stage != test.stages[i] {
+					t.Errorf("attempt[%d] = mode %q stage %q, want mode %q stage %q", i, attempt.Mode, attempt.Stage, test.mode, test.stages[i])
+				}
+			}
+		})
 	}
 }
 

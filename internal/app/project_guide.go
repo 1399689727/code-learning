@@ -1,4 +1,4 @@
-// 文件功能：根据项目、主题和指南快照拼装 Markdown 项目指南，供 guide 展示和 learn 保存。
+// 文件功能：根据项目、主题和指南快照拼装 Markdown 项目指南，供 learn 保存。
 package app
 
 import (

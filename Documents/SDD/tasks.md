@@ -10,3 +10,9 @@
 | T021 隐藏旧 Analyze 兼容入口 | 从 CLI 帮助和公开使用文档移除 `analyze-sdd`、`analyze-comment` 的命令入口展示，保留解析兼容。 | 主帮助和 README 不展示旧入口；旧命令解析仍映射到 `analyze --stage sdd|comment`；Analyze 规格说明其为隐藏兼容入口。 | 实现完成；Go 1.21 构建、帮助输出和兼容命令解析检查通过；未运行测试。 |
 | T022 Go 注释组装忽略字符串中的块注释标记 | 修复 Go 字符串内容 `*/*` 中的 `/*` 被 `blockCommentRanges` 误判为块注释起点的问题。 | 仅真实 Go 块注释范围内的注释目标被拒绝；字符串内的 `/*`、`*/` 不影响后续源码行；Python 不应用 Go 块注释规则；其他保护规则不变。 | 实现完成；Go 1.21 构建、gofmt 和 diff 检查通过；未运行测试，待验收。 |
 | T023 Analyze-comment 网络失败诊断 | 仅改进 Qwen 注释请求失败时的安全错误分类；不改变 endpoint、重试、API Key 处理或源码写入边界。 | DNS、连接和超时类错误能报告安全的失败类别；不泄露密钥或响应正文；协议错误保持可区分。 | 实现完成；gofmt、Go 1.21 `go build ./cmd/... ./internal/...` 和 diff-check 通过；未运行测试或真实请求，待验收。 |
+
+## SQLite
+
+| 任务 | 范围 | 验收条件 | 状态 |
+| --- | --- | --- | --- |
+| T024 SQLite adapter 精简与职责拆分 | 按连接/schema、主题、项目、默认设置、材料快照拆分文件；移除未使用辅助函数、转发包装和旧 schema 自动升级（主题外键列、Analyze `process_id`/`stage`、CLI 默认主题列）。保留当前 schema 建表和索引，不搬运数据库文件或行数据。 | 当前仓库数据库只读检查确认使用当前列结构；新库可创建当前 schema；既有 Store API、当前 schema 下 SQL 和事务行为不变；旧 schema 不再自动升级；`go test ./internal/adapters/sqlite`、`go build ./cmd/... ./internal/...`、gofmt、diff 检查通过；真实数据库不被测试打开或改写。CLI 包测试因任务开始前已有的 `topicsDir`、`guidePath` 未定义而无法编译，属任务范围外，不据此判定 SQLite 重构失败。 | 实现完成，SQLite 复核通过，待项目负责人验收。 |

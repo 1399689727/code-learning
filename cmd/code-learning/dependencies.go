@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -44,10 +45,18 @@ func (f lazyCodeFixer) FixCode(ctx context.Context, root, dependencies string, t
 
 // buildDependencies 为命令创建 SQLite、千问和本地文件操作，并注入学习流程。
 // 返回保存各项操作的函数集合。命令调用对应函数时才打开数据库或加载千问配置。
-func buildDependencies(logger *zap.SugaredLogger) dependencies {
-	root := projectRoot()
+func buildDependencies(logger *zap.SugaredLogger) (dependencies, error) {
+	root, err := projectRoot()
+	if err != nil {
+		return dependencies{}, err
+	}
+	return buildDependenciesAtRoot(root, logger), nil
+}
+
+// buildDependenciesAtRoot 使用指定仓库根创建依赖，供测试隔离数据库路径。
+func buildDependenciesAtRoot(root string, logger *zap.SugaredLogger) dependencies {
 	databasePath := filepath.Join(root, "code-learning.db")
-	modelConfigPath := qwenConfigPath()
+	modelConfigPath := filepath.Join(root, "config", "qwen.local.json")
 	files := localfs.OS{}
 	// 保存延迟执行的函数。命令选中后才打开数据库或加载模型配置。
 	return dependencies{
@@ -119,30 +128,31 @@ func buildDependencies(logger *zap.SugaredLogger) dependencies {
 	}
 }
 
-// qwenConfigPath 从当前仓库读取 Qwen 配置；仓库定位失败时回退到中央数据目录。
-func qwenConfigPath() string {
-	workingDirectory, _ := os.Getwd()
+// projectRoot 定位 Code Learning 应用仓库根目录，供数据库和配置共同使用。
+// 优先从可执行文件位置向上查找，再从当前工作目录查找；找不到时返回错误，不回退用户主目录。
+func projectRoot() (string, error) {
 	executable, _ := os.Executable()
-	fallback := filepath.Join(projectRoot(), "config", "qwen.local.json")
-	return resolveQwenConfigPath(workingDirectory, executable, fallback)
+	workingDirectory, _ := os.Getwd()
+	return resolveProjectRoot(executable, workingDirectory)
 }
 
-// resolveQwenConfigPath 依次检查工作目录和可执行文件目录的父级仓库。
-func resolveQwenConfigPath(workingDirectory, executable, fallback string) string {
-	starts := []string{workingDirectory}
+// resolveProjectRoot 优先使用可执行文件所在仓库，再使用当前工作目录所在仓库。
+func resolveProjectRoot(executable, workingDirectory string) (string, error) {
 	if executable != "" {
-		starts = append(starts, filepath.Dir(executable))
-	}
-	for _, start := range starts {
-		if root, ok := findQwenConfigRoot(start); ok {
-			return filepath.Join(root, "config", "qwen.local.json")
+		if root, ok := findCodeLearningRoot(filepath.Dir(executable)); ok {
+			return root, nil
 		}
 	}
-	return fallback
+	if workingDirectory != "" {
+		if root, ok := findCodeLearningRoot(workingDirectory); ok {
+			return root, nil
+		}
+	}
+	return "", errors.New("无法定位 Code Learning 仓库根目录；请从仓库内或其 dist 目录运行命令")
 }
 
-// findQwenConfigRoot 沿父目录查找带示例配置的 Code Learning 仓库。
-func findQwenConfigRoot(start string) (string, bool) {
+// findCodeLearningRoot 沿父目录查找 Go 模块和 Qwen 示例配置标记。
+func findCodeLearningRoot(start string) (string, bool) {
 	if start == "" {
 		return "", false
 	}
@@ -151,8 +161,7 @@ func findQwenConfigRoot(start string) (string, bool) {
 		return "", false
 	}
 	for {
-		marker := filepath.Join(current, "config", "qwen.example.json")
-		if info, err := os.Stat(marker); err == nil && !info.IsDir() {
+		if isCodeLearningRoot(current) {
 			return current, true
 		}
 		parent := filepath.Dir(current)
@@ -161,6 +170,25 @@ func findQwenConfigRoot(start string) (string, bool) {
 		}
 		current = parent
 	}
+}
+
+// isCodeLearningRoot 检查 go.mod 模块名和 config/qwen.example.json 两个仓库标记。
+func isCodeLearningRoot(root string) bool {
+	marker := filepath.Join(root, "config", "qwen.example.json")
+	if info, err := os.Stat(marker); err != nil || info.IsDir() {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "module" && fields[1] == "code-learning" {
+			return true
+		}
+	}
+	return false
 }
 
 // withSQLiteStore 打开数据库、执行操作、关闭连接，并记录诊断信息。
@@ -185,29 +213,4 @@ func withSQLiteStore[T any](databasePath string, logger *zap.SugaredLogger, even
 		}
 	}()
 	return operation(store)
-}
-
-// projectRoot 返回中央数据库所在目录。
-func projectRoot() string {
-	if root := strings.TrimSpace(os.Getenv("CODE_LEARNING_HOME")); root != "" {
-		if absolute, err := filepath.Abs(root); err == nil {
-			return absolute
-		}
-		return root
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		return filepath.Join(home, "code-learning")
-	}
-	if executable, err := os.Executable(); err == nil && filepath.Base(filepath.Dir(executable)) == "dist" {
-		root := filepath.Dir(filepath.Dir(executable))
-		if absolute, err := filepath.Abs(root); err == nil {
-			return absolute
-		}
-		return root
-	}
-	workingDirectory, err := os.Getwd()
-	if err != nil {
-		return "."
-	}
-	return workingDirectory
 }

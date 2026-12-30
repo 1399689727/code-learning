@@ -2,7 +2,6 @@
 package sqlite
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -79,39 +78,6 @@ func processAlive(pid int) bool {
 	}
 	err = process.Signal(syscall.Signal(0))
 	return err == nil || errors.Is(err, syscall.EPERM)
-}
-
-func (s *Store) ensureAnalysisAttemptProcessID() error {
-	rows, err := s.db.Query(`PRAGMA table_info(analysis_attempts)`)
-	if err != nil {
-		return err
-	}
-	found := false
-	for rows.Next() {
-		var index int
-		var name, kind string
-		var required, primary int
-		var defaultValue sql.NullString
-		if err := rows.Scan(&index, &name, &kind, &required, &defaultValue, &primary); err != nil {
-			rows.Close()
-			return err
-		}
-		if name == "process_id" {
-			found = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if found {
-		return nil
-	}
-	_, err = s.db.Exec(`ALTER TABLE analysis_attempts ADD COLUMN process_id INTEGER NOT NULL DEFAULT 0`)
-	return err
 }
 
 // UpdateAnalysisAttempt 更新执行阶段和进度计数。

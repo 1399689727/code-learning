@@ -83,37 +83,3 @@ func (s *Store) LatestAnalysis(projectPath, stage string) (model.AnalysisRun, bo
 	}
 	return run, true, nil
 }
-
-// ensureAnalysisRunStage 为旧版 Analyze 运行表补充阶段字段；旧记录作为 full 阶段保留。
-func (s *Store) ensureAnalysisRunStage() error {
-	rows, err := s.db.Query(`PRAGMA table_info(analysis_runs)`)
-	if err != nil {
-		return err
-	}
-	found := false
-	for rows.Next() {
-		var index int
-		var name, kind string
-		var required, primary int
-		var defaultValue sql.NullString
-		if err := rows.Scan(&index, &name, &kind, &required, &defaultValue, &primary); err != nil {
-			rows.Close()
-			return err
-		}
-		if name == "stage" {
-			found = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if found {
-		return nil
-	}
-	_, err = s.db.Exec(`ALTER TABLE analysis_runs ADD COLUMN stage TEXT NOT NULL DEFAULT 'full'`)
-	return err
-}

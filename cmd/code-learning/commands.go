@@ -446,7 +446,7 @@ func runCleanWith(args []string, stdout io.Writer, dependencies dependencies) er
 		}
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "已清理项目 %s 的学习数据：删除 %d 条主题和材料，code-learning/topics/ 和 Code_Learning.md%s；项目登记保留。\n", result.ProjectName, result.DeletedTopics, map[bool]string{true: "已删除", false: "不存在"}[result.LearningContentRemoved])
+	_, err = fmt.Fprintf(stdout, "已清理项目 %s 的学习数据：删除 %d 条主题和材料，学习生成文件（topics/、Code_Learning.md）：%s；项目登记保留。\n", result.ProjectName, result.DeletedTopics, map[bool]string{true: "已清理", false: "不存在"}[result.LearningContentRemoved])
 	return err
 }
 

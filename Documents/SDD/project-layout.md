@@ -98,7 +98,12 @@
 
 | 文件 | 用途与结果去向 |
 | --- | --- |
-| store.go | 打开数据库、管理表结构、查询及事务写入。 |
+| store.go | 打开数据库、创建 Store 并关闭连接。 |
+| schema.go | 创建当前版本所需的表和索引；已有表列结构不自动升级。 |
+| projects.go | 登记和列出项目，清理项目的 Learn 数据。 |
+| settings.go | 读取和更新默认项目、默认主题。 |
+| topics.go | 登记、查询和更新主题，处理主题 ID。 |
+| materials.go | 读取、更新和校验学习材料快照。 |
 | analysis.go | 保存 Analyze 运行和文件 before/after 快照，读取最近运行以复用或重放。 |
 | analysis_checkpoints.go | 保存、读取已校验的 Analyze 阶段检查点，供中断后续跑。 |
 | analysis_attempts.go | 保存 Analyze 执行历史、阶段进度和脱敏 CodeGraphy 修复事件。 |

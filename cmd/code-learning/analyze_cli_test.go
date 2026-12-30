@@ -107,48 +107,55 @@ func TestAnalyzeCleanCommandArgumentsAndOutput(t *testing.T) {
 	}
 }
 
-func TestResolveQwenConfigPathPrefersRepositoryConfig(t *testing.T) {
-	repository := t.TempDir()
-	configDirectory := filepath.Join(repository, "config")
-	if err := os.MkdirAll(configDirectory, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(configDirectory, "qwen.example.json"), []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+func TestResolveProjectRootUsesWorkingDirectoryRepository(t *testing.T) {
+	repository := createProjectRootFixture(t)
 	workingDirectory := filepath.Join(repository, "cmd", "code-learning")
 	if err := os.MkdirAll(workingDirectory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	fallback := filepath.Join(t.TempDir(), "config", "qwen.local.json")
-	want := filepath.Join(repository, "config", "qwen.local.json")
-	if got := resolveQwenConfigPath(workingDirectory, "", fallback); got != want {
-		t.Fatalf("config path = %q, want %q", got, want)
+	got, err := resolveProjectRoot("", workingDirectory)
+	if err != nil || got != repository {
+		t.Fatalf("project root = %q, error = %v; want %q", got, err, repository)
 	}
 }
 
-func TestResolveQwenConfigPathFindsRepositoryFromExecutable(t *testing.T) {
-	repository := t.TempDir()
-	configDirectory := filepath.Join(repository, "config")
+func TestResolveProjectRootPrefersExecutableRepository(t *testing.T) {
+	executableRepository := createProjectRootFixture(t)
+	workingRepository := createProjectRootFixture(t)
+	executable := filepath.Join(executableRepository, "dist", "code-learning")
+	workingDirectory := filepath.Join(workingRepository, "cmd")
+	if err := os.MkdirAll(filepath.Dir(executable), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(workingDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got, err := resolveProjectRoot(executable, workingDirectory)
+	if err != nil || got != executableRepository {
+		t.Fatalf("project root = %q, error = %v; want executable repository %q", got, err, executableRepository)
+	}
+}
+
+func TestResolveProjectRootFailsWithoutRepository(t *testing.T) {
+	if _, err := resolveProjectRoot(filepath.Join(t.TempDir(), "code-learning"), t.TempDir()); err == nil {
+		t.Fatal("project root lookup succeeded without repository markers")
+	}
+}
+
+func createProjectRootFixture(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module code-learning\n\ngo 1.21\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configDirectory := filepath.Join(root, "config")
 	if err := os.MkdirAll(configDirectory, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(configDirectory, "qwen.example.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	executable := filepath.Join(repository, "dist", "code-learning")
-	fallback := filepath.Join(t.TempDir(), "config", "qwen.local.json")
-	want := filepath.Join(repository, "config", "qwen.local.json")
-	if got := resolveQwenConfigPath(t.TempDir(), executable, fallback); got != want {
-		t.Fatalf("config path = %q, want %q", got, want)
-	}
-}
-
-func TestResolveQwenConfigPathFallsBackToCentralDirectory(t *testing.T) {
-	fallback := filepath.Join(t.TempDir(), "config", "qwen.local.json")
-	if got := resolveQwenConfigPath(t.TempDir(), "", fallback); got != fallback {
-		t.Fatalf("config path = %q, want fallback %q", got, fallback)
-	}
+	return root
 }
 
 func TestRunAnalyzeDoesNotPrintEmptySummaryOnEarlyFailure(t *testing.T) {

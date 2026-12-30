@@ -6,13 +6,13 @@
 
 ## 数据与主题
 
-- SQLite 是项目、主题、学习材料快照及 Analyze 文件快照的运行时数据源。数据库路径由 `CODE_LEARNING_HOME` 指定的目录决定；未设置时使用用户主目录下的 `code-learning/`。
+- SQLite 是项目、主题、学习材料快照及 Analyze 文件快照的运行时数据源。数据库固定为 Code Learning 仓库根目录下的 `code-learning.db`；仓库根优先从可执行文件位置向上识别，找不到时从当前工作目录向上识别，无法识别时命令报错，不回退到用户主目录。
 - Analyze 的新 SDD 输出写入目标项目 `Documents/SDD/` 根部。已有目录整体移到同级时间戳备份并保留；旧 SDD 备份不写入 SQLite。备份和新目录创建只在本次全部模型输出通过校验、SQLite 新快照提交后开始。
-- 首次打开数据库只创建 schema，不自动登记项目或主题。
+- 首次打开数据库时创建当前 schema 缺少的表和索引，不自动登记项目或主题；已有表须符合当前列结构，旧列不自动升级。
 - 项目入口共用 selector：绝对路径严格按路径解析，路径型相对值拒绝；裸值按精确项目 ID 优先、再按唯一精确项目名解析。未知 name/ID 不登记；只有 `learn`/`analyze` 的有效新绝对路径可自动登记。
 - 新项目名称取目录名，语言从项目根目录的 Go/Python 标志文件识别；无法识别、语言有歧义或名称与其他路径冲突时返回错误，不登记项目。
 - 每个主题有数据库内唯一、稳定的 ID，并且只归属一个已登记项目。
-- `topics` 使用 `project_id` 外键关联所属项目；打开旧版数据库时自动将 `origin_project_id` 重命名为 `project_id`，保留主题记录及关联值。
+- `topics` 使用 `project_id` 外键关联所属项目；旧版列结构不自动迁移。
 - 主题状态为待学习或已学会；只有用户明确确认后才能标记已学会，不记录完成时间。
 - `learn` 通过应用存储端口登记新主题及材料快照；SQLite 生成主题 ID，新主题初始为待学习。
 
@@ -30,9 +30,9 @@
 - `example [主题ID]`：读取并显示主题示例；从 SQLite 快照读取；缺少快照时返回错误，参数省略时使用默认主题。
 - `search <关键词>`：按主题名称搜索，并复用主题表格输出。
 - `done [主题ID]` / `undo [主题ID]`：设置主题状态，参数省略时使用默认主题。
-- 项目级 Learn/Analyze 命令和文件、SQLite 数据边界见 [CLI 命令指南](../../cli-commands.md)。详细生成流程分别见 [Learn 核心流程规格](learning-workflow.md)和 [Analyze 总览](analyze.md)。
+- 项目级 Learn/Analyze 命令和文件、SQLite 数据边界见 [CLI 命令指南](../../cli-commands.md)。Learn 生成流程见 [Learn 核心流程规格](learning-workflow.md)。
 - `--debug` 是默认关闭的全局诊断选项，可置于命令和位置参数前后。开启后输出阶段、分支和耗时诊断到 stderr，不改变业务结果、数据副作用或退出状态。成功命令不输出 INFO，最终失败由 CLI 边界记录一次 ERROR。日志遵循[用户级 Logging standard](/Users/wecash/.codex/standards/Logging%20standard.md)。
-- `learn-clean` 和 `analyze-clean` 只清理各自生成的数据并保留项目登记；阶段选择、文件恢复和失败边界见 [Learn-clean 规格](clean.md)与 [Analyze-clean 规格](analyze-clean.md)。
+- `learn-clean` 和 `analyze-clean` 只清理各自生成的数据并保留项目登记；文件范围和 SQLite 变化见 [CLI 命令指南](../../cli-commands.md)。
 - `example` 的路径和失败语义见 [学习材料读取命令规格](detail.md)。
 - `help`、`-h`、`--help`：显示用法。
 
@@ -40,7 +40,7 @@
 
 - `learn` 使用 [learn 核心流程规格](learning-workflow.md) 定义的 Go Agent + Graph；模型只返回结构化计划、材料及按需请求的 Go 示例修复结果，Go 负责编译检查、校验与文件/SQLite 副作用。
 - `internal/app/learn/learning_prompt.go` 是学习规划和材料生成时的唯一指令源。学习 agent 的 Qwen 请求只由 `learn` 发起。
-- Token Plan 配置从仓库的 `config/qwen.local.json` 读取；真实凭证不得提交或输出。该配置目录与 `CODE_LEARNING_HOME` 控制的 SQLite 数据目录分开。
+- Token Plan 配置从 Code Learning 仓库根目录的 `config/qwen.local.json` 读取；真实凭证不得提交或输出。SQLite 文件也位于同一仓库根目录，路径为 `code-learning.db`。移除旧路径设置不执行数据库数据迁移或复制。
 
 ## 验收条件
 

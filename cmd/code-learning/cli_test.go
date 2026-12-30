@@ -49,8 +49,7 @@ func TestLearnCleanCommandAndHiddenCleanAlias(t *testing.T) {
 }
 
 // runClean 为清理命令测试创建本地文件操作。
-func runClean(args []string, stdout io.Writer) error {
-	databaseRoot := os.Getenv("CODE_LEARNING_HOME")
+func runClean(databaseRoot string, args []string, stdout io.Writer) error {
 	cleaner := app.Cleaner{Stores: sqlite.Factory{}, Files: localfs.OS{}}
 	dependencies := dependencies{clean: func(projectPath string) (app.CleanResult, error) {
 		return cleaner.CleanProject(filepath.Join(databaseRoot, "code-learning.db"), projectPath)
@@ -59,8 +58,7 @@ func runClean(args []string, stdout io.Writer) error {
 }
 
 // runLegacyClean 验证旧 clean 名称仍作为隐藏兼容入口工作。
-func runLegacyClean(args []string, stdout io.Writer) error {
-	databaseRoot := os.Getenv("CODE_LEARNING_HOME")
+func runLegacyClean(databaseRoot string, args []string, stdout io.Writer) error {
 	cleaner := app.Cleaner{Stores: sqlite.Factory{}, Files: localfs.OS{}}
 	dependencies := dependencies{clean: func(projectPath string) (app.CleanResult, error) {
 		return cleaner.CleanProject(filepath.Join(databaseRoot, "code-learning.db"), projectPath)
@@ -77,7 +75,6 @@ func runCommandLine(command string, args []string, stdout io.Writer, dependencie
 // TestRunCleanRemovesOnlySelectedProject 检查清理只删除指定项目目录和记录，并保留其他项目。
 func TestRunCleanRemovesOnlySelectedProject(t *testing.T) {
 	databaseRoot := t.TempDir()
-	t.Setenv("CODE_LEARNING_HOME", databaseRoot)
 	targetRoot := createCleanTestProject(t, "target")
 	otherRoot := createCleanTestProject(t, "other")
 	store := openCleanTestStore(t, databaseRoot)
@@ -114,7 +111,7 @@ func TestRunCleanRemovesOnlySelectedProject(t *testing.T) {
 		t.Fatalf("write topic guide: %v", err)
 	}
 	var output bytes.Buffer
-	if err := runLegacyClean([]string{"target"}, &output); err != nil {
+	if err := runLegacyClean(databaseRoot, []string{"target"}, &output); err != nil {
 		t.Fatalf("runClean() error = %v", err)
 	}
 	if info, err := os.Lstat(learningRoot); err != nil || !info.IsDir() {
@@ -128,7 +125,7 @@ func TestRunCleanRemovesOnlySelectedProject(t *testing.T) {
 	if content, err := os.ReadFile(learningPath); err != nil || string(content) != "user content" {
 		t.Fatalf("unrelated learning content changed: content=%q, error=%v", content, err)
 	}
-	if !strings.Contains(output.String(), "删除 2 条主题和材料") || !strings.Contains(output.String(), "code-learning/topics/ 和 Code_Learning.md已删除") || !strings.Contains(output.String(), "项目登记保留") {
+	if !strings.Contains(output.String(), "删除 2 条主题和材料") || !strings.Contains(output.String(), "学习生成文件（topics/、Code_Learning.md）：已清理") || !strings.Contains(output.String(), "项目登记保留") {
 		t.Fatalf("output does not report deleted topics: %q", output.String())
 	}
 	store = openCleanTestStore(t, databaseRoot)
@@ -161,7 +158,6 @@ func TestRunCleanRemovesOnlySelectedProject(t *testing.T) {
 // TestRunLearnCleanAcceptsProjectID 验证新 learn-clean 命令可按项目 ID 选择清理目标。
 func TestRunLearnCleanAcceptsProjectID(t *testing.T) {
 	databaseRoot := t.TempDir()
-	t.Setenv("CODE_LEARNING_HOME", databaseRoot)
 	projectRoot := createCleanTestProject(t, "target")
 	store := openCleanTestStore(t, databaseRoot)
 	registerCleanTestProject(t, store, "target", projectRoot)
@@ -179,7 +175,7 @@ func TestRunLearnCleanAcceptsProjectID(t *testing.T) {
 	if err := os.WriteFile(learningPath, []byte("learning data"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := runClean([]string{projects[0].ID}, &bytes.Buffer{}); err != nil {
+	if err := runClean(databaseRoot, []string{projects[0].ID}, &bytes.Buffer{}); err != nil {
 		t.Fatalf("learn-clean by project ID failed: %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(projectRoot, "code-learning")); !errors.Is(err, os.ErrNotExist) {
@@ -196,7 +192,6 @@ func TestRunLearnCleanAcceptsProjectID(t *testing.T) {
 // TestRunCleanRejectsUnregisteredProject 检查未登记项目不会被删除或改动。
 func TestRunCleanRejectsUnregisteredProject(t *testing.T) {
 	databaseRoot := t.TempDir()
-	t.Setenv("CODE_LEARNING_HOME", databaseRoot)
 	registeredRoot := createCleanTestProject(t, "registered")
 	store := openCleanTestStore(t, databaseRoot)
 	registerCleanTestProject(t, store, "registered", registeredRoot)
@@ -211,7 +206,7 @@ func TestRunCleanRejectsUnregisteredProject(t *testing.T) {
 	if err := os.WriteFile(learningPath, []byte("keep"), 0o600); err != nil {
 		t.Fatalf("write learning content: %v", err)
 	}
-	if err := runClean([]string{unregisteredRoot}, &bytes.Buffer{}); err == nil {
+	if err := runClean(databaseRoot, []string{unregisteredRoot}, &bytes.Buffer{}); err == nil {
 		t.Fatal("runClean() accepted an unregistered project")
 	}
 	if data, err := os.ReadFile(learningPath); err != nil || string(data) != "keep" {
@@ -228,7 +223,7 @@ func TestRunCleanRejectsUnregisteredProject(t *testing.T) {
 // TestRunCleanRejectsInvalidArgumentsAndPaths 检查参数数量错误、相对路径和不存在路径都会被拒绝。
 func TestRunCleanRejectsInvalidArgumentsAndPaths(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("CODE_LEARNING_HOME", filepath.Join(root, "central"))
+	databaseRoot := filepath.Join(root, "central")
 	cases := []struct {
 		name string
 		args []string
@@ -240,7 +235,7 @@ func TestRunCleanRejectsInvalidArgumentsAndPaths(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			if err := runClean(testCase.args, &bytes.Buffer{}); err == nil {
+			if err := runClean(databaseRoot, testCase.args, &bytes.Buffer{}); err == nil {
 				t.Fatalf("runClean(%v) succeeded", testCase.args)
 			}
 		})
@@ -253,7 +248,6 @@ func TestRunCleanRejectsInvalidArgumentsAndPaths(t *testing.T) {
 // TestRunCleanRemovesLearningRecordsWhenDirectoryIsMissing 检查目录缺失时清学习数据并保留项目。
 func TestRunCleanRemovesDatabaseRecordsWhenLearningDirectoryIsMissing(t *testing.T) {
 	databaseRoot := t.TempDir()
-	t.Setenv("CODE_LEARNING_HOME", databaseRoot)
 	root := createCleanTestProject(t, "target")
 	store := openCleanTestStore(t, databaseRoot)
 	registerCleanTestProject(t, store, "target", root)
@@ -262,10 +256,10 @@ func TestRunCleanRemovesDatabaseRecordsWhenLearningDirectoryIsMissing(t *testing
 		t.Fatalf("close setup store: %v", err)
 	}
 	var output bytes.Buffer
-	if err := runClean([]string{root}, &output); err != nil {
+	if err := runClean(databaseRoot, []string{root}, &output); err != nil {
 		t.Fatalf("runClean() error = %v", err)
 	}
-	if !strings.Contains(output.String(), "code-learning/topics/ 和 Code_Learning.md不存在") {
+	if !strings.Contains(output.String(), "学习生成文件（topics/、Code_Learning.md）：不存在") {
 		t.Fatalf("output does not report missing learning targets: %q", output.String())
 	}
 	store = openCleanTestStore(t, databaseRoot)
@@ -283,7 +277,6 @@ func TestRunCleanRemovesDatabaseRecordsWhenLearningDirectoryIsMissing(t *testing
 // TestRunCleanDoesNotInitializeDatabaseForUnregisteredProject 检查清理未登记项目时不会创建数据库或表。
 func TestRunCleanDoesNotInitializeDatabaseForUnregisteredProject(t *testing.T) {
 	databaseRoot := t.TempDir()
-	t.Setenv("CODE_LEARNING_HOME", databaseRoot)
 	databasePath := filepath.Join(databaseRoot, "code-learning.db")
 	if err := os.WriteFile(databasePath, []byte("empty database"), 0o600); err != nil {
 		t.Fatalf("write empty database file: %v", err)
@@ -312,7 +305,7 @@ func TestRunCleanDoesNotInitializeDatabaseForUnregisteredProject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read database before clean: %v", err)
 	}
-	if err := runClean([]string{root}, &bytes.Buffer{}); err == nil {
+	if err := runClean(databaseRoot, []string{root}, &bytes.Buffer{}); err == nil {
 		t.Fatal("runClean() accepted a project with no readable registration")
 	}
 	after, err := os.ReadFile(databasePath)
@@ -330,7 +323,6 @@ func TestRunCleanDoesNotInitializeDatabaseForUnregisteredProject(t *testing.T) {
 // TestRunCleanRejectsLearningDirectorySymlink 检查学习目录是符号链接时清理会停止。
 func TestRunCleanRejectsLearningDirectorySymlink(t *testing.T) {
 	databaseRoot := t.TempDir()
-	t.Setenv("CODE_LEARNING_HOME", databaseRoot)
 	root := createCleanTestProject(t, "target")
 	store := openCleanTestStore(t, databaseRoot)
 	registerCleanTestProject(t, store, "target", root)
@@ -345,7 +337,7 @@ func TestRunCleanRejectsLearningDirectorySymlink(t *testing.T) {
 	if err := os.Symlink(external, filepath.Join(root, "code-learning")); err != nil {
 		t.Fatalf("create learning symlink: %v", err)
 	}
-	if err := runClean([]string{root}, &bytes.Buffer{}); err == nil {
+	if err := runClean(databaseRoot, []string{root}, &bytes.Buffer{}); err == nil {
 		t.Fatal("runClean() accepted a symlinked learning directory")
 	}
 	if data, err := os.ReadFile(externalFile); err != nil || string(data) != "keep" {
@@ -362,7 +354,6 @@ func TestRunCleanRejectsLearningDirectorySymlink(t *testing.T) {
 // TestRunCleanRestoresDirectoryWhenDatabaseDeleteFails 检查数据库删除失败后目录会恢复，记录会保留。
 func TestRunCleanRestoresDirectoryWhenDatabaseDeleteFails(t *testing.T) {
 	databaseRoot := t.TempDir()
-	t.Setenv("CODE_LEARNING_HOME", databaseRoot)
 	root := createCleanTestProject(t, "target")
 	store := openCleanTestStore(t, databaseRoot)
 	registerCleanTestProject(t, store, "target", root)
@@ -388,7 +379,7 @@ func TestRunCleanRestoresDirectoryWhenDatabaseDeleteFails(t *testing.T) {
 	if err := database.Close(); err != nil {
 		t.Fatalf("close direct database connection: %v", err)
 	}
-	if err := runClean([]string{root}, &bytes.Buffer{}); err == nil {
+	if err := runClean(databaseRoot, []string{root}, &bytes.Buffer{}); err == nil {
 		t.Fatal("runClean() succeeded despite the forced database failure")
 	}
 	if data, err := os.ReadFile(learningFile); err != nil || string(data) != "keep" {

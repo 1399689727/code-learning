@@ -11,7 +11,16 @@ func main() {
 	args := os.Args[1:]
 	options, parseErr := ParseArgs(args)
 	logger := newCommandLogger(options.Debug, os.Stderr)
-	if err := runParsed(options, parseErr, os.Stdin, os.Stdout, os.Stderr, buildDependencies(logger)); err != nil {
+	dependencies := dependencies{logger: logger}
+	if parseErr == nil && options.Command != CommandHelp {
+		var err error
+		dependencies, err = buildDependencies(logger)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "code-learning:", err)
+			os.Exit(1)
+		}
+	}
+	if err := runParsed(options, parseErr, os.Stdin, os.Stdout, os.Stderr, dependencies); err != nil {
 		fmt.Fprintln(os.Stderr, "code-learning:", err)
 		os.Exit(1)
 	}

@@ -10,11 +10,6 @@
 - [CLI 命令指南](../cli-commands.md)：四条项目级生成/清理命令及文件、SQLite 变化示例。
 - [系统规格](specs/system-baseline.md)：CLI 行为总览和验收条件。
 - [Learn 核心流程](specs/learning-workflow.md)：阶段、数据边界、失败语义和验收。
-- [Analyze 流程总览](specs/analyze.md)：命令组合、共享数据边界和失败行为。
-- [Analyze SDD](specs/analyze-sdd.md)：CodeGraphy、全量源码请求、SDD 校验与同步。
-- [Analyze comment](specs/analyze-comment.md)：Go/Python 注释生成、模型参数策略、统一纠正预算和源码写回。
-- [Learn-clean 规格](specs/clean.md)：学习目录、主题和材料清理边界。
-- [Analyze-clean 规格](specs/analyze-clean.md)：SDD/注释恢复、阶段快照删除和失败边界。
 - [Fix 规格](specs/fix.md)：示例检查和修复边界。
 - [材料读取规格](specs/detail.md)：项目指南拼装、示例读取和主题路径输出。
 - [任务清单](tasks.md)：当前任务状态及已完成任务追溯。
@@ -25,7 +20,7 @@
 ## 维护规则
 
 - 原则放在 `constitution.md`，可观察行为和验收条件放在 `specs/`，架构边界和技术决策放在 `architecture.md`，具体包与文件用途按需记录在 [项目结构](project-layout.md)。
-- 系统规格提供总览，具体行为以对应功能规格为准。重复规则使用链接引用。
+- 系统规格提供跨功能约束；四条项目级命令及清理边界见 [CLI 命令指南](../cli-commands.md)，Learn 生成流程见 [Learn 核心流程](specs/learning-workflow.md)。重复规则使用链接引用。
 - 源码调用细节直接查阅代码，避免维护行号和代码摘录副本。
 - `tasks.md` 是唯一任务清单，记录进行中、阻塞、待验收事项，并保留已完成任务的追溯记录；不得因实现完成就写成验收通过。任务范围和验收标准链接规格，逐文件变更与验证写入交付记录。
 - 已完成任务可按项目约定归档，但需保留原任务编号和可访问的交付链接；不要把规格正文或逐文件清单复制到任务项。

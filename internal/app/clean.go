@@ -22,10 +22,10 @@ type Cleaner struct {
 
 // CleanResult 描述项目清理成功后可向用户呈现的结果。
 type CleanResult struct {
-	ProjectName        string // 已清理的项目名称。
-	DeletedTopics      int    // 删除的主题数。
-	LearningContentRemoved bool // 指定的学习目录内容是否已移除。
-	ResiduePath        string // 数据库已清理但文件清理失败时的残留路径。
+	ProjectName            string // 已清理的项目名称。
+	DeletedTopics          int    // 删除的主题数。
+	LearningContentRemoved bool   // 指定的学习目录内容是否已移除。
+	ResiduePath            string // 数据库已清理但文件清理失败时的残留路径。
 }
 
 // CleanProject 校验项目登记、隔离学习目录并事务删除该项目的主题与材料。
@@ -173,9 +173,9 @@ type learningCleanTarget struct {
 // inspectLearningCleanTargets 只接受 topics 目录和项目级学习指南文件作为清理目标。
 func inspectLearningCleanTargets(files ports.FileSystem, learningDir string) ([]learningCleanTarget, error) {
 	targets := []struct {
-		path      string
-		isDir     bool
-		label     string
+		path  string
+		isDir bool
+		label string
 	}{
 		{path: filepath.Join(learningDir, "topics"), isDir: true, label: "topics"},
 		{path: filepath.Join(learningDir, "Code_Learning.md"), isDir: false, label: "Code_Learning.md"},

@@ -16,7 +16,6 @@ import (
 // TestDefaultTopicWorkflow 检查各命令能使用默认主题，且清理项目后默认主题失效。
 func TestDefaultTopicWorkflow(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("CODE_LEARNING_HOME", home)
 	project := createCleanTestProject(t, "default-topic")
 	if err := os.MkdirAll(filepath.Join(project, "code-learning"), 0o755); err != nil {
 		t.Fatal(err)
@@ -35,7 +34,7 @@ func TestDefaultTopicWorkflow(t *testing.T) {
 	}
 	execute := func(args ...string) (string, error) {
 		var out bytes.Buffer
-		err := run(args, nil, &out, io.Discard, buildDependencies(nil))
+		err := run(args, nil, &out, io.Discard, buildDependenciesAtRoot(home, nil))
 		return out.String(), err
 	}
 	if _, err := execute("show"); err == nil {
@@ -76,7 +75,6 @@ func TestDefaultTopicWorkflow(t *testing.T) {
 // TestDefaultProjectWorkflow 检查设置能跨连接保存，且列表范围和状态正确。
 func TestDefaultProjectWorkflow(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("CODE_LEARNING_HOME", home)
 	alpha := createCleanTestProject(t, "alpha")
 	beta := createCleanTestProject(t, "beta")
 	store := openCleanTestStore(t, home)
@@ -108,7 +106,7 @@ func TestDefaultProjectWorkflow(t *testing.T) {
 	execute := func(args ...string) (string, error) {
 		t.Helper()
 		var out bytes.Buffer
-		err := run(args, nil, &out, io.Discard, buildDependencies(nil))
+		err := run(args, nil, &out, io.Discard, buildDependenciesAtRoot(home, nil))
 		return out.String(), err
 	}
 	check := func(args []string, present, absent []string) {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"unicode/utf8"
 
@@ -104,4 +105,20 @@ func correctionDiff(original, candidate string) map[string]any {
 		suffix--
 	}
 	return map[string]any{"format": "original_prefix_bytes + replacement + original_suffix_bytes", "prefix_bytes": prefix, "suffix_bytes": suffix, "replacement": candidate[prefix : len(candidate)-suffix]}
+}
+
+// annotationTransportErrorCategory 将可识别的传输错误映射为不含底层错误文本的安全类别。
+func annotationTransportErrorCategory(err error) string {
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return " DNS 解析失败"
+	}
+	if isHTTPTimeout(err) {
+		return "超时"
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return "网络连接失败"
+	}
+	return ""
 }
